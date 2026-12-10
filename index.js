@@ -1,5 +1,6 @@
 import { MapCore } from './map-core.mjs';
 import { JAPAN_BUREAU_PRESET } from './presets/japan-bureau.mjs';
+import { fetchAuxModels, callAuxMapExtractor, testAuxConnection } from './aux-api.mjs';
 
 const MODULE_ID = 'tw_universal_map';
 const PROMPT_KEY = 'tw_universal_map_prompt';
@@ -7,16 +8,25 @@ const META_KEY = 'tw_universal_map_v1';
 const LOCAL_KEY_PREFIX = 'tw_ext_map_chat_v1_';
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.5;
+const MAX_FLOORS_PER_BATCH = 16;
 
-const TAG_GLOBAL_REGEX = /<(?:map_pos|map_add|map_prop)>[\s\S]*?<\/(?:map_pos|map_add|map_prop)>/gi;
+const TAG_GLOBAL_REGEX = /<(?:map_pos|map_add|map_prop|map_npc|map_note)>[\s\S]*?<\/(?:map_pos|map_add|map_prop|map_npc|map_note)>/gi;
 
 const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
+  updateMode: 'main',
   autoInject: true,
   injectDepth: 1,
   hideMessageTags: true,
   showFab: true,
-  defaultStarter: 'blank'
+  defaultStarter: 'blank',
+  auxApiFormat: 'openai',
+  auxApiUrl: '',
+  auxApiKey: '',
+  auxModel: '',
+  auxCachedModels: [],
+  auxAutoTrigger: true,
+  auxContextTurns: 2
 });
 
 const STARTER_OPTIONS = [
@@ -31,8 +41,11 @@ const STARTER_OPTIONS = [
 let isBootstrapped = false;
 let mapData = null;
 let lastProcessedSig = '';
+let lastAuxProcessedSig = '';
 let scanTimer = null;
 let chatObserver = null;
+let activeAuxController = null;
+let auxInFlight = false;
 const eventCleanups = [];
 const domCleanups = [];
 const refs = {};
@@ -64,21 +77,23 @@ function getContextSafe() {
 }
 
 function getSettings() {
+  let lsFallback = null;
+  try {
+    const cached = localStorage.getItem(MODULE_ID + '_settings');
+    if (cached) lsFallback = JSON.parse(cached);
+  } catch {}
+
   const ctx = getContextSafe();
   if (ctx && ctx.extensionSettings && typeof ctx.extensionSettings === 'object') {
     const existing = ctx.extensionSettings[MODULE_ID];
     if (!existing || typeof existing !== 'object') {
-      ctx.extensionSettings[MODULE_ID] = { ...DEFAULT_SETTINGS };
+      ctx.extensionSettings[MODULE_ID] = { ...DEFAULT_SETTINGS, ...(lsFallback && typeof lsFallback === 'object' ? lsFallback : {}) };
     } else {
       ctx.extensionSettings[MODULE_ID] = { ...DEFAULT_SETTINGS, ...existing };
     }
     return ctx.extensionSettings[MODULE_ID];
   }
-  try {
-    const cached = localStorage.getItem(MODULE_ID + '_settings');
-    if (cached) return { ...DEFAULT_SETTINGS, ...JSON.parse(cached) };
-  } catch {}
-  return { ...DEFAULT_SETTINGS };
+  return { ...DEFAULT_SETTINGS, ...(lsFallback && typeof lsFallback === 'object' ? lsFallback : {}) };
 }
 
 function persistSettings(patch) {
@@ -352,9 +367,13 @@ function clearExtensionPrompt() {
 function syncExtensionPrompt() {
   const ctx = getContextSafe();
   const settings = getSettings();
-  if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return;
+  if (!ctx || typeof ctx.setExtensionPrompt !== 'function') {
+    updateInjectBadge();
+    return;
+  }
 
-  if (!settings.enabled || !settings.autoInject || !mapData) {
+  // 切换到独立副 API 模式时，强制清空对主模型的提示词注入，确保零占用主模型额度
+  if (!settings.enabled || settings.updateMode === 'aux_api' || !settings.autoInject || !mapData) {
     clearExtensionPrompt();
     updateInjectBadge();
     return;
@@ -375,7 +394,26 @@ function syncExtensionPrompt() {
 function updateInjectBadge() {
   if (!refs.injectBadge) return;
   const settings = getSettings();
-  const active = Boolean(settings.enabled && settings.autoInject);
+  if (!settings.enabled) {
+    refs.injectBadge.textContent = '扩展已暂停';
+    refs.injectBadge.classList.add('is-off');
+    return;
+  }
+  if (settings.updateMode === 'aux_api') {
+    if (auxInFlight) {
+      refs.injectBadge.textContent = '副API解析中…';
+      refs.injectBadge.classList.remove('is-off');
+    } else if (settings.auxModel) {
+      const shortModel = settings.auxModel.length > 16 ? settings.auxModel.slice(0, 15) + '…' : settings.auxModel;
+      refs.injectBadge.textContent = `副API：${shortModel}`;
+      refs.injectBadge.classList.remove('is-off');
+    } else {
+      refs.injectBadge.textContent = '副API：未选模型';
+      refs.injectBadge.classList.add('is-off');
+    }
+    return;
+  }
+  const active = Boolean(settings.autoInject);
   refs.injectBadge.textContent = active ? '自动注入：开' : '自动注入：关';
   refs.injectBadge.classList.toggle('is-off', !active);
 }
@@ -435,7 +473,86 @@ function hideTagsInChatDom() {
   }
 }
 
-// --- 读取最新 AI 消息并应用 <map_add> / <map_prop> / <map_pos> ---
+// --- 楼层游标与增量批量更新（支持主模型与独立副 API 双模式，类似小白X「更新地图」） ---
+
+function abortActiveAuxRequest() {
+  if (activeAuxController) {
+    try { activeAuxController.abort(); } catch {}
+    activeAuxController = null;
+  }
+  auxInFlight = false;
+  updateInjectBadge();
+  updateSyncButtonLabel();
+}
+
+function getLastSyncedFloor() {
+  const v = mapData && mapData.meta ? mapData.meta.lastSyncedFloor : undefined;
+  return Number.isInteger(v) ? v : -1;
+}
+
+function setLastSyncedFloor(floor) {
+  if (!mapData) return;
+  mapData.meta = mapData.meta || {};
+  mapData.meta.lastSyncedFloor = Number.isInteger(floor) ? floor : -1;
+}
+
+function getChatNonSystemMessages() {
+  const ctx = getContextSafe();
+  const list = [];
+  if (!ctx || !Array.isArray(ctx.chat)) return list;
+  for (let i = 0; i < ctx.chat.length; i++) {
+    const m = ctx.chat[i];
+    if (!m || m.is_system || typeof m.mes !== 'string' || !m.mes.trim()) continue;
+    list.push({ floor: i, isUser: Boolean(m.is_user), text: m.mes });
+  }
+  return list;
+}
+
+function getUnreadMapFloors() {
+  const all = getChatNonSystemMessages();
+  const lastSynced = getLastSyncedFloor();
+  const latestFloor = all.length ? all[all.length - 1].floor : -1;
+  // 若聊天被回删/切短导致游标大于当前最大楼层，自动回退
+  const safeCursor = lastSynced > latestFloor ? -1 : lastSynced;
+  const unreadMessages = all.filter(m => m.floor > safeCursor);
+  return {
+    allMessages: all,
+    totalCount: all.length,
+    latestFloor,
+    lastSyncedFloor: safeCursor,
+    unreadMessages,
+    unreadCount: unreadMessages.length
+  };
+}
+
+function updateSyncButtonLabel() {
+  const unread = getUnreadMapFloors();
+  if (refs.btnScan) {
+    refs.btnScan.disabled = auxInFlight;
+    if (auxInFlight) {
+      refs.btnScan.textContent = '更新中…';
+    } else if (unread.unreadCount > 0) {
+      refs.btnScan.textContent = `更新(+${unread.unreadCount})`;
+      refs.btnScan.title = `一键批量同步未读的 ${unread.unreadCount} 条剧情楼层`;
+    } else {
+      refs.btnScan.textContent = '更新地图';
+      refs.btnScan.title = '重新解析最新剧情并更新地图';
+    }
+  }
+  if (refs.settingsUpdateBtn) {
+    refs.settingsUpdateBtn.disabled = auxInFlight;
+    refs.settingsUpdateBtn.textContent = auxInFlight
+      ? '正在更新地图…'
+      : (unread.unreadCount > 0 ? `更新地图（待同步 ${unread.unreadCount} 楼）` : '更新地图（重扫最新剧情）');
+  }
+  if (refs.fabLabel && mapData) {
+    const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
+    const suffix = unread.unreadCount > 0 && getSettings().updateMode === 'aux_api'
+      ? ` (+${unread.unreadCount})`
+      : '';
+    refs.fabLabel.textContent = '地图 · ' + (pLoc ? pLoc.name : '未定位') + suffix;
+  }
+}
 
 function readLatestAiMessage() {
   const ctx = getContextSafe();
@@ -443,31 +560,21 @@ function readLatestAiMessage() {
     for (let i = ctx.chat.length - 1; i >= 0; i--) {
       const m = ctx.chat[i];
       if (m && !m.is_user && !m.is_system && typeof m.mes === 'string') {
-        return { id: String(i), text: m.mes };
+        return { floor: i, id: String(i), text: m.mes };
       }
     }
   }
   return null;
 }
 
-function scanLatestMessageAndSync(force = false) {
-  const settings = getSettings();
-  if (!settings.enabled && !force) return;
+function readRecentChatMessages(limit = 2) {
+  const all = getChatNonSystemMessages();
+  return all.slice(-Math.max(1, limit));
+}
 
-  hideTagsInChatDom();
-
-  const msg = readLatestAiMessage();
-  if (!msg || !msg.text) {
-    if (force) notifyHost('未读取到 AI 回复楼层，请先进入一段有对话的聊天。', 'warning');
-    return;
-  }
-
-  const sig = `${getCurrentChatId()}:${msg.id}:${msg.text.length}:${MapCore.hashSeed(msg.text.slice(-300))}`;
-  if (!force && sig === lastProcessedSig) return;
-  lastProcessedSig = sig;
-
+function applyTagTextToMap(rawTagText, sourceLabel, force, syncNote = '') {
   if (!mapData) loadMapStateForChat();
-  const report = MapCore.applyAiReplyToMap(msg.text, mapData);
+  const report = MapCore.applyAiReplyToMap(rawTagText, mapData);
 
   if (report.changed) {
     if (report.movedTo) {
@@ -485,31 +592,178 @@ function scanLatestMessageAndSync(force = false) {
     renderAll();
 
     const notes = [];
+    if (syncNote) notes.push(syncNote);
     if (report.addedLocations.length > 0) {
-      notes.push('新发现地点：' + report.addedLocations.map(l => l.name).join('、'));
+      notes.push('新地点：' + report.addedLocations.map(l => l.name).join('、'));
     }
     if (report.movedTo) {
-      notes.push('当前位置：' + report.movedTo.name);
+      notes.push('当前：' + report.movedTo.name);
+    }
+    if (report.updatedNpcs && report.updatedNpcs.length > 0) {
+      notes.push('NPC：' + report.updatedNpcs.map(n => `${n.name}→${n.locationName}`).join('、'));
     }
     if (report.addedProps.length > 0) {
-      notes.push('新增场景物件：' + report.addedProps.map(p => p.propName).join('、'));
+      notes.push('物件：' + report.addedProps.map(p => p.propName).join('、'));
     }
-    notifyHost(notes.join(' · '), 'success');
-  } else if (force) {
+    if (report.updatedNotes && report.updatedNotes.length > 0) {
+      notes.push('状态更新：' + report.updatedNotes.map(n => n.locationName).join('、'));
+    }
+    const prefix = sourceLabel ? `[${sourceLabel}] ` : '';
+    notifyHost(prefix + notes.join(' · '), 'success');
+    return true;
+  }
+
+  if (force) {
     if (report.warnings.length > 0) {
       notifyHost(report.warnings[0], 'warning');
     } else {
-      notifyHost('已扫描最新回复，未发现新的地图变化标记。', 'info');
+      const prefix = sourceLabel ? `[${sourceLabel}] ` : '';
+      notifyHost(`${prefix}${syncNote ? syncNote + ' · ' : ''}解析完成，地图暂无新变化。`, 'info');
     }
+  }
+  return false;
+}
+
+async function runAuxApiMapUpdate(force = false) {
+  const settings = getSettings();
+  if (!mapData) loadMapStateForChat();
+  const unread = getUnreadMapFloors();
+
+  if (unread.totalCount === 0) {
+    if (force) notifyHost('当前聊天还没有剧情楼层，先聊几句再更新地图吧。', 'warning');
+    return;
+  }
+
+  if (!force && unread.unreadCount === 0) return;
+
+  if (!settings.auxModel || (settings.auxApiFormat !== 'gemini' && !String(settings.auxApiUrl || '').trim())) {
+    if (force) {
+      notifyHost('请先在「扩展 → 地图」设置中填写副 API 地址并拉取选择模型。', 'warning');
+    }
+    return;
+  }
+
+  if (auxInFlight) {
+    if (force) notifyHost('副 API 正在更新地图，请稍候片刻…', 'info');
+    return;
+  }
+
+  // 决定本次批次：有未读楼层时批量打包（每次最多 16 楼防单次超长）；无未读但用户手动点更新时重扫最近 N 条
+  let batch = [];
+  let remainingAfterBatch = 0;
+  if (unread.unreadCount > 0) {
+    batch = unread.unreadMessages.slice(0, MAX_FLOORS_PER_BATCH);
+    remainingAfterBatch = unread.unreadCount - batch.length;
+  } else {
+    const turns = Math.max(1, Math.min(6, Number(settings.auxContextTurns) || 2));
+    batch = readRecentChatMessages(turns);
+  }
+
+  const batchLastFloor = batch[batch.length - 1].floor;
+  const sig = `${getCurrentChatId()}:${batch[0].floor}-${batchLastFloor}:${batch.map(b => b.text.length).join(',')}`;
+  if (!force && sig === lastAuxProcessedSig) return;
+
+  lastAuxProcessedSig = sig;
+  auxInFlight = true;
+  activeAuxController = new AbortController();
+  updateInjectBadge();
+  updateSyncButtonLabel();
+  if (force) {
+    notifyHost(`正在用副模型「${settings.auxModel}」批量整理 ${batch.length} 楼剧情…`, 'info');
+  }
+
+  try {
+    const res = await callAuxMapExtractor({
+      MapCore,
+      mapData,
+      recentMessages: batch,
+      apiUrl: settings.auxApiUrl,
+      apiKey: settings.auxApiKey,
+      format: settings.auxApiFormat || 'openai',
+      model: settings.auxModel,
+      signal: activeAuxController.signal
+    });
+    setLastSyncedFloor(batchLastFloor);
+    const syncNote = remainingAfterBatch > 0
+      ? `已同步至第 ${batchLastFloor + 1} 楼（剩 ${remainingAfterBatch} 楼可继续点更新）`
+      : `已同步至第 ${batchLastFloor + 1} 楼`;
+    const changed = applyTagTextToMap(res.rawText, `副API · ${(res.elapsedMs / 1000).toFixed(1)}s`, force, syncNote);
+    if (!changed) {
+      saveMapStateForChat();
+      renderAll();
+    }
+  } catch (err) {
+    if (lastAuxProcessedSig === sig) lastAuxProcessedSig = '';
+    notifyHost('副 API 更新地图失败：' + (err?.message || '未知错误'), 'error');
+  } finally {
+    auxInFlight = false;
+    activeAuxController = null;
+    updateInjectBadge();
+    updateSyncButtonLabel();
   }
 }
 
-function scheduleScan() {
+function scanLatestMessageAndSync(force = false, allowAuxAuto = false) {
+  const settings = getSettings();
+  if (!settings.enabled && !force) return;
+
+  hideTagsInChatDom();
+  updateSyncButtonLabel();
+
+  if (settings.updateMode === 'aux_api') {
+    if (force || (allowAuxAuto && settings.auxAutoTrigger)) {
+      void runAuxApiMapUpdate(force);
+    }
+    return;
+  }
+
+  // 主模型模式：按楼层游标依次补扫所有未读 AI 楼层（无未读且手动点击时重扫最新 AI 回复）
+  if (!mapData) loadMapStateForChat();
+  const unread = getUnreadMapFloors();
+  const unreadAi = unread.unreadMessages.filter(m => !m.isUser);
+
+  if (unreadAi.length > 0) {
+    const sig = `${getCurrentChatId()}:main:${unreadAi[0].floor}-${unreadAi[unreadAi.length - 1].floor}:${unreadAi.map(m => m.text.length).join(',')}`;
+    if (!force && sig === lastProcessedSig) return;
+    lastProcessedSig = sig;
+
+    const combinedText = unreadAi.map(m => m.text).join('\n');
+    const lastFloor = unread.latestFloor;
+    setLastSyncedFloor(lastFloor);
+    const changed = applyTagTextToMap(combinedText, '', force, `已同步至第 ${lastFloor + 1} 楼`);
+    if (!changed) {
+      saveMapStateForChat();
+      renderAll();
+    }
+    return;
+  }
+
+  if (!force) return;
+  const msg = readLatestAiMessage();
+  if (!msg || !msg.text) {
+    notifyHost('未读取到 AI 回复楼层，请先进入一段有对话的聊天。', 'warning');
+    return;
+  }
+  applyTagTextToMap(msg.text, '', true);
+}
+
+function resetFloorCursorForChat() {
+  if (!mapData) loadMapStateForChat();
+  setLastSyncedFloor(-1);
+  lastProcessedSig = '';
+  lastAuxProcessedSig = '';
+  saveMapStateForChat();
+  renderAll();
+  const unread = getUnreadMapFloors();
+  notifyHost(`已重置当前聊天楼层游标，共有 ${unread.unreadCount} 楼待同步，点击「更新地图」即可补扫！`, 'info');
+}
+
+function scheduleScan(allowAuxAuto = false) {
   if (scanTimer) clearTimeout(scanTimer);
   scanTimer = setTimeout(() => {
     scanTimer = null;
-    scanLatestMessageAndSync(false);
-  }, 220);
+    scanLatestMessageAndSync(false, allowAuxAuto);
+  }, 240);
 }
 
 // --- 镜头与视图控制 ---
@@ -672,10 +926,22 @@ function renderSidePanel() {
     })
   ]));
 
-  // 1. 当前位置卡
+  // 1. 当前位置卡（附带同地 NPC 与楼层同步进度）
+  const hereNpcs = ((mapData.atlas && mapData.atlas.actors) || [])
+    .filter(a => a && a.actorKey !== 'player' && pLoc && a.locationKey === pLoc.key)
+    .map(a => a.displayName);
+  const unreadInfo = getUnreadMapFloors();
+  const cursorText = unreadInfo.lastSyncedFloor >= 0
+    ? `已同步至第 ${unreadInfo.lastSyncedFloor + 1} 楼${unreadInfo.unreadCount > 0 ? ` · 待同步 ${unreadInfo.unreadCount} 楼` : ' · 已最新'}`
+    : (unreadInfo.unreadCount > 0 ? `尚未同步 · 待同步 ${unreadInfo.unreadCount} 楼` : '等待剧情推进');
+
   refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
     el('h3', { textContent: '当前所在：' + (pLoc ? pLoc.name : '未设定') }),
     el('p', { textContent: (pReg ? `[${pReg.name}] ` : '') + ((pLoc && pLoc.brief) || '') }),
+    hereNpcs.length
+      ? el('p', { style: 'margin-top:4px;font-weight:600;color:#2F6680;', textContent: '同在此处人物：' + hereNpcs.join('、') })
+      : null,
+    el('p', { style: 'margin-top:4px;font-size:11.5px;color:#7A7060;', textContent: '楼层进度：' + cursorText }),
     el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
       el('button', {
         type: 'button',
@@ -822,6 +1088,12 @@ function renderSidePanel() {
               notifyHost('JSON 格式有误：' + err.message, 'error');
             }
           }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          textContent: '重置游标（补扫旧剧情）',
+          onClick: resetFloorCursorForChat
         })
       ])
     ]));
@@ -831,13 +1103,9 @@ function renderSidePanel() {
 function renderAll() {
   if (!mapData) return;
   const settings = getSettings();
-  const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
 
   if (refs.fab) {
     refs.fab.hidden = !(settings.enabled && settings.showFab);
-  }
-  if (refs.fabLabel) {
-    refs.fabLabel.textContent = '地图 · ' + (pLoc ? pLoc.name : '未定位');
   }
   if (refs.titleText) {
     refs.titleText.textContent = (mapData.meta && mapData.meta.title) || '2D 地图';
@@ -848,6 +1116,7 @@ function renderAll() {
 
   updateZoomText();
   updateInjectBadge();
+  updateSyncButtonLabel();
 
   if (uiState.open) {
     renderCanvas();
@@ -1113,10 +1382,11 @@ function mountMainOverlay() {
     }
   });
   const btnScan = el('button', {
+    id: 'tw-ext-map-btn-update',
     type: 'button',
     className: 'tw-ext-map-btn tw-ext-map-btn-teal',
-    textContent: '重扫回复',
-    onClick: () => { scanLatestMessageAndSync(true); }
+    textContent: '更新地图',
+    onClick: () => { scanLatestMessageAndSync(true, true); }
   });
   const btnDataToggle = el('button', {
     type: 'button',
@@ -1164,7 +1434,7 @@ function mountMainOverlay() {
   document.body.appendChild(root);
 
   Object.assign(refs, {
-    root, fab, fabLabel, backdrop, titleText, injectBadge,
+    root, fab, fabLabel, backdrop, titleText, injectBadge, btnScan,
     tabWorld, tabRegion, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
   });
 
@@ -1218,13 +1488,12 @@ function mountSettingsPanel() {
     }
   });
 
-  const chkAutoInject = el('input', {
+  const chkShowFab = el('input', {
     type: 'checkbox',
-    checked: settings.autoInject,
+    checked: settings.showFab,
     onChange: e => {
-      persistSettings({ autoInject: e.target.checked });
-      syncExtensionPrompt();
-      notifyHost(e.target.checked ? '已开启自动注入地图提示词。' : '已暂停自动注入地图提示词。', 'info');
+      persistSettings({ showFab: e.target.checked });
+      renderAll();
     }
   });
 
@@ -1237,12 +1506,21 @@ function mountSettingsPanel() {
     }
   });
 
-  const chkShowFab = el('input', {
+  // 更新驱动模式切换：主模型自动注入 vs 独立副 API 后台解析
+  const modeSelect = el('select', { id: 'tw-ext-map-mode-select', className: 'text_pole tw-ext-map-select' }, [
+    el('option', { value: 'main', textContent: '主模型顺带输出（自动注入规则）' }),
+    el('option', { value: 'aux_api', textContent: '独立副 API 后台解析（零占主模型额度）' })
+  ]);
+  modeSelect.value = settings.updateMode || 'main';
+
+  // --- 主模型模式配置块 ---
+  const chkAutoInject = el('input', {
     type: 'checkbox',
-    checked: settings.showFab,
+    checked: settings.autoInject,
     onChange: e => {
-      persistSettings({ showFab: e.target.checked });
-      renderAll();
+      persistSettings({ autoInject: e.target.checked });
+      syncExtensionPrompt();
+      notifyHost(e.target.checked ? '已开启自动注入地图提示词。' : '已暂停自动注入地图提示词。', 'info');
     }
   });
 
@@ -1258,6 +1536,271 @@ function mountSettingsPanel() {
     syncExtensionPrompt();
   });
 
+  const mainModeBox = el('div', { className: 'tw-ext-map-subbox', 'data-role': 'main-mode-box' }, [
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('label', { className: 'tw-ext-map-check' }, [chkAutoInject, el('span', { textContent: '自动注入地图规则提示词（适配 Gemini 4）' })])
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('span', { style: 'font-size:12.5px;', textContent: '提示词注入深度：' }),
+      depthSelect
+    ])
+  ]);
+
+  // --- 独立副 API 配置块（支持一键拉取模型下拉选择，零手敲） ---
+  const auxFormatSelect = el('select', { id: 'tw-ext-map-aux-format', className: 'text_pole tw-ext-map-select' }, [
+    el('option', { value: 'openai', textContent: 'OpenAI 兼容（中转站/反代推荐）' }),
+    el('option', { value: 'gemini', textContent: 'Google Gemini 原生接口' })
+  ]);
+  auxFormatSelect.value = settings.auxApiFormat || 'openai';
+
+  const auxUrlInput = el('input', {
+    id: 'tw-ext-map-aux-url',
+    type: 'text',
+    className: 'text_pole tw-ext-map-full-input',
+    value: settings.auxApiUrl || '',
+    placeholder: auxFormatSelect.value === 'gemini'
+      ? '留空默认官方 https://generativelanguage.googleapis.com'
+      : '例如 https://你的中转站域名/v1'
+  });
+
+  const auxKeyInput = el('input', {
+    id: 'tw-ext-map-aux-key',
+    type: 'password',
+    autocomplete: 'off',
+    className: 'text_pole tw-ext-map-flex-input',
+    value: settings.auxApiKey || '',
+    placeholder: '填写副 API Key（仅存本机酒馆设置，不会导出到地图档案）'
+  });
+
+  const btnToggleKey = el('button', {
+    type: 'button',
+    className: 'menu_button',
+    textContent: '显示',
+    onClick: () => {
+      const showing = auxKeyInput.type === 'text';
+      auxKeyInput.type = showing ? 'password' : 'text';
+      btnToggleKey.textContent = showing ? '显示' : '隐藏';
+    }
+  });
+
+  const auxFilterInput = el('input', {
+    id: 'tw-ext-map-aux-filter',
+    type: 'text',
+    className: 'text_pole tw-ext-map-full-input',
+    placeholder: '输入关键词快速筛选模型（例如 4h / 3.8f / flash）'
+  });
+
+  const auxModelSelect = el('select', {
+    id: 'tw-ext-map-aux-model',
+    className: 'text_pole tw-ext-map-full-input'
+  });
+
+  const auxStatusText = el('div', {
+    id: 'tw-ext-map-aux-status',
+    className: 'tw-ext-map-aux-status',
+    textContent: Array.isArray(settings.auxCachedModels) && settings.auxCachedModels.length
+      ? `已缓存 ${settings.auxCachedModels.length} 个模型，可直接下拉选择（当前：${settings.auxModel || '未选择'}）`
+      : '请填写 API 地址与 Key，点击「拉取模型」自动加载模型列表。'
+  });
+
+  function renderModelSelectOptions(filterKeyword = '') {
+    const curSettings = getSettings();
+    const cached = Array.isArray(curSettings.auxCachedModels) ? curSettings.auxCachedModels : [];
+    const kw = String(filterKeyword || '').trim().toLowerCase();
+    const filtered = kw ? cached.filter(m => m.toLowerCase().includes(kw)) : cached;
+
+    auxModelSelect.textContent = '';
+    if (!filtered.length) {
+      auxModelSelect.appendChild(el('option', {
+        value: '',
+        textContent: cached.length ? '未找到匹配关键词的模型' : '尚未拉取模型（请先点上方「拉取模型」）'
+      }));
+      return;
+    }
+
+    auxModelSelect.appendChild(el('option', { value: '', textContent: `-- 请选择副模型（共 ${filtered.length} 个）--` }));
+    for (const m of filtered) {
+      auxModelSelect.appendChild(el('option', { value: m, textContent: m }));
+    }
+    if (curSettings.auxModel && filtered.includes(curSettings.auxModel)) {
+      auxModelSelect.value = curSettings.auxModel;
+    }
+  }
+  renderModelSelectOptions();
+
+  auxFormatSelect.addEventListener('change', () => {
+    persistSettings({ auxApiFormat: auxFormatSelect.value });
+    auxUrlInput.placeholder = auxFormatSelect.value === 'gemini'
+      ? '留空默认官方 https://generativelanguage.googleapis.com'
+      : '例如 https://你的中转站域名/v1';
+  });
+
+  auxUrlInput.addEventListener('input', () => {
+    persistSettings({ auxApiUrl: auxUrlInput.value.trim() });
+  });
+
+  auxKeyInput.addEventListener('input', () => {
+    persistSettings({ auxApiKey: auxKeyInput.value.trim() });
+  });
+
+  auxFilterInput.addEventListener('input', () => {
+    renderModelSelectOptions(auxFilterInput.value);
+  });
+
+  auxModelSelect.addEventListener('change', () => {
+    persistSettings({ auxModel: auxModelSelect.value });
+    updateInjectBadge();
+    if (auxModelSelect.value) {
+      auxStatusText.textContent = `已选定副模型：${auxModelSelect.value}`;
+      auxStatusText.className = 'tw-ext-map-aux-status is-ok';
+    }
+  });
+
+  const btnFetchModels = el('button', {
+    id: 'tw-ext-map-btn-fetch-models',
+    type: 'button',
+    className: 'menu_button',
+    textContent: '拉取模型',
+    onClick: async () => {
+      const cur = getSettings();
+      btnFetchModels.disabled = true;
+      btnFetchModels.textContent = '拉取中…';
+      auxStatusText.textContent = '正在向副 API 请求可用模型列表…';
+      auxStatusText.className = 'tw-ext-map-aux-status';
+
+      try {
+        const { models } = await fetchAuxModels({
+          apiUrl: auxUrlInput.value.trim() || cur.auxApiUrl,
+          apiKey: auxKeyInput.value.trim() || cur.auxApiKey,
+          format: auxFormatSelect.value
+        });
+        const nextSelected = models.includes(cur.auxModel) ? cur.auxModel : models[0];
+        persistSettings({
+          auxApiUrl: auxUrlInput.value.trim(),
+          auxApiKey: auxKeyInput.value.trim(),
+          auxApiFormat: auxFormatSelect.value,
+          auxCachedModels: models,
+          auxModel: nextSelected
+        });
+        auxFilterInput.value = '';
+        renderModelSelectOptions('');
+        auxModelSelect.value = nextSelected;
+        updateInjectBadge();
+        auxStatusText.textContent = `拉取成功！共获取到 ${models.length} 个模型，当前选中：${nextSelected}`;
+        auxStatusText.className = 'tw-ext-map-aux-status is-ok';
+        notifyHost(`成功拉取 ${models.length} 个副模型！`, 'success');
+      } catch (err) {
+        auxStatusText.textContent = err?.message || '拉取模型失败';
+        auxStatusText.className = 'tw-ext-map-aux-status is-err';
+        notifyHost(auxStatusText.textContent, 'error');
+      } finally {
+        btnFetchModels.disabled = false;
+        btnFetchModels.textContent = '拉取模型';
+      }
+    }
+  });
+
+  const btnTestAux = el('button', {
+    id: 'tw-ext-map-btn-test-aux',
+    type: 'button',
+    className: 'menu_button',
+    textContent: '测试连通',
+    onClick: async () => {
+      const cur = getSettings();
+      const chosen = auxModelSelect.value || cur.auxModel;
+      btnTestAux.disabled = true;
+      btnTestAux.textContent = '测试中…';
+      auxStatusText.textContent = `正在测试模型「${chosen || '未选'}」连通性…`;
+      auxStatusText.className = 'tw-ext-map-aux-status';
+      try {
+        const res = await testAuxConnection({
+          apiUrl: auxUrlInput.value.trim(),
+          apiKey: auxKeyInput.value.trim(),
+          format: auxFormatSelect.value,
+          model: chosen
+        });
+        auxStatusText.textContent = `连通成功（${res.elapsedMs}ms），返回：${(res.rawText || 'OK').slice(0, 30)}`;
+        auxStatusText.className = 'tw-ext-map-aux-status is-ok';
+        notifyHost(`副 API 连通正常（${res.elapsedMs}ms）`, 'success');
+      } catch (err) {
+        auxStatusText.textContent = err?.message || '连通测试失败';
+        auxStatusText.className = 'tw-ext-map-aux-status is-err';
+        notifyHost(auxStatusText.textContent, 'error');
+      } finally {
+        btnTestAux.disabled = false;
+        btnTestAux.textContent = '测试连通';
+      }
+    }
+  });
+
+  const chkAuxAuto = el('input', {
+    type: 'checkbox',
+    checked: settings.auxAutoTrigger !== false,
+    onChange: e => {
+      persistSettings({ auxAutoTrigger: e.target.checked });
+    }
+  });
+
+  const turnsSelect = el('select', { className: 'text_pole tw-ext-map-select' }, [
+    el('option', { value: '1', textContent: '仅最新 1 条 AI 回复（最省）' }),
+    el('option', { value: '2', textContent: '最近 2 条（玩家+AI，推荐）' }),
+    el('option', { value: '4', textContent: '最近 4 条（上下文更全）' })
+  ]);
+  turnsSelect.value = String(settings.auxContextTurns ?? 2);
+  turnsSelect.addEventListener('change', () => {
+    persistSettings({ auxContextTurns: Number(turnsSelect.value) });
+  });
+
+  const auxModeBox = el('div', { className: 'tw-ext-map-subbox', 'data-role': 'aux-mode-box' }, [
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('span', { style: 'font-size:12.5px;', textContent: '副接口协议：' }),
+      auxFormatSelect
+    ]),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '副 API 地址' }),
+      auxUrlInput
+    ]),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '副 API Key' }),
+      el('div', { className: 'tw-ext-map-inline-row' }, [auxKeyInput, btnToggleKey])
+    ]),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('div', { className: 'tw-ext-map-set-row' }, [
+        el('label', { textContent: '副模型选择（无需手填）' }),
+        el('div', { className: 'tw-ext-map-inline-row' }, [btnFetchModels, btnTestAux])
+      ]),
+      auxFilterInput,
+      auxModelSelect,
+      auxStatusText
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('label', { className: 'tw-ext-map-check' }, [chkAuxAuto, el('span', { textContent: '每轮回复完自动更新（关闭后改为手动点「更新地图」攒多楼一次同步，更省额度）' })])
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('span', { style: 'font-size:12.5px;', textContent: '无未读楼层时重扫范围：' }),
+      turnsSelect
+    ])
+  ]);
+
+  function syncModePanelsVisibility() {
+    const isAux = modeSelect.value === 'aux_api';
+    mainModeBox.hidden = isAux;
+    auxModeBox.hidden = !isAux;
+  }
+  syncModePanelsVisibility();
+
+  modeSelect.addEventListener('change', () => {
+    persistSettings({ updateMode: modeSelect.value });
+    syncModePanelsVisibility();
+    syncExtensionPrompt();
+    notifyHost(
+      modeSelect.value === 'aux_api'
+        ? '已切到「独立副 API 模式」，已自动清空主模型注入提示词（零占主模型额度）。'
+        : '已切回「主模型顺带输出模式」。',
+      'info'
+    );
+  });
+
   const starterSelect = el('select', { className: 'text_pole tw-ext-map-select' }, STARTER_OPTIONS.map(opt => (
     el('option', { value: opt.value, textContent: opt.label })
   )));
@@ -1266,32 +1809,40 @@ function mountSettingsPanel() {
     persistSettings({ defaultStarter: starterSelect.value });
   });
 
+  const settingsUpdateBtn = el('button', {
+    id: 'tw-ext-map-settings-update-btn',
+    type: 'button',
+    className: 'menu_button',
+    textContent: '更新地图（同步未读楼层）',
+    onClick: () => scanLatestMessageAndSync(true, true)
+  });
+
   const drawerContent = el('div', { className: 'inline-drawer-content tw-ext-map-set-body' }, [
     el('div', { className: 'tw-ext-map-set-row' }, [
       el('label', { className: 'tw-ext-map-check' }, [chkEnabled, el('span', { textContent: '启用「地图」扩展' })]),
       el('label', { className: 'tw-ext-map-check' }, [chkShowFab, el('span', { textContent: '显示屏幕悬浮按钮' })])
     ]),
     el('div', { className: 'tw-ext-map-set-row' }, [
-      el('label', { className: 'tw-ext-map-check' }, [chkAutoInject, el('span', { textContent: '自动注入地图规则提示词（适配 Gemini 4）' })])
-    ]),
-    el('div', { className: 'tw-ext-map-set-row' }, [
       el('label', { className: 'tw-ext-map-check' }, [chkHideTags, el('span', { textContent: '自动隐藏聊天正文中的地图标签' })])
     ]),
     el('div', { className: 'tw-ext-map-set-row' }, [
-      el('span', { style: 'font-size:12.5px;', textContent: '提示词注入深度：' }),
-      depthSelect
+      el('span', { style: 'font-size:12.5px;font-weight:600;', textContent: '地图驱动方式：' }),
+      modeSelect
     ]),
+    mainModeBox,
+    auxModeBox,
     el('div', { className: 'tw-ext-map-set-row' }, [
       el('span', { style: 'font-size:12.5px;', textContent: '新聊天默认地图：' }),
       starterSelect
     ]),
     el('div', { className: 'tw-ext-map-set-actions' }, [
       el('button', { type: 'button', className: 'menu_button', textContent: '打开 2D 地图面板', onClick: openDrawer }),
-      el('button', { type: 'button', className: 'menu_button', textContent: '立即重扫最新回复', onClick: () => scanLatestMessageAndSync(true) })
+      settingsUpdateBtn,
+      el('button', { id: 'tw-ext-map-settings-reset-cursor', type: 'button', className: 'menu_button', textContent: '重置楼层游标', onClick: resetFloorCursorForChat })
     ]),
     el('p', {
       className: 'tw-ext-map-set-hint',
-      textContent: '开启自动注入后，无需手动贴世界书或导正则；每段聊天各自保存独立地图进度，可在地图面板的「预设/存档」里一键切换日本全域预设或导入本地制图台 JSON。'
+      textContent: '切到「独立副 API」并关闭每轮自动更新后，可先用主模型（如 4N）畅聊多轮，再点「更新地图（+N）」让副模型（如 4H / 3.8F）把未读楼层里的地点、物件、NPC 位置与场景变化一次性批量同步进地图！'
     })
   ]);
 
@@ -1303,6 +1854,8 @@ function mountSettingsPanel() {
   const wrapper = el('div', { id: 'tw-ext-map-settings', className: 'inline-drawer' }, [headerBtn, drawerContent]);
   container.appendChild(wrapper);
   refs.settingsWrapper = wrapper;
+  refs.settingsUpdateBtn = settingsUpdateBtn;
+  updateSyncButtonLabel();
 }
 
 function mountWandMenuEntry() {
@@ -1332,25 +1885,28 @@ function bindHostEvents() {
   const evTypes = ctx?.eventTypes || ctx?.event_types || {};
 
   if (evSource && typeof evSource.on === 'function') {
-    const onMessageLike = () => scheduleScan();
+    const onNewAiReply = () => scheduleScan(true);
+    const onPassiveRender = () => scheduleScan(false);
     const onChatChanged = () => {
+      abortActiveAuxRequest();
       lastProcessedSig = '';
+      lastAuxProcessedSig = '';
       loadMapStateForChat();
       renderAll();
       setTimeout(hideTagsInChatDom, 120);
     };
     const onBeforeGen = () => syncExtensionPrompt();
 
-    const msgEvents = [
-      evTypes.MESSAGE_RECEIVED,
-      evTypes.MESSAGE_EDITED,
-      evTypes.MESSAGE_SWIPED,
-      evTypes.CHARACTER_MESSAGE_RENDERED
-    ].filter(Boolean);
+    const newReplyEvents = [evTypes.MESSAGE_RECEIVED, evTypes.MESSAGE_SWIPED].filter(Boolean);
+    const passiveEvents = [evTypes.MESSAGE_EDITED, evTypes.CHARACTER_MESSAGE_RENDERED].filter(Boolean);
 
-    for (const evName of msgEvents) {
-      evSource.on(evName, onMessageLike);
-      eventCleanups.push(() => evSource.removeListener?.(evName, onMessageLike));
+    for (const evName of newReplyEvents) {
+      evSource.on(evName, onNewAiReply);
+      eventCleanups.push(() => evSource.removeListener?.(evName, onNewAiReply));
+    }
+    for (const evName of passiveEvents) {
+      evSource.on(evName, onPassiveRender);
+      eventCleanups.push(() => evSource.removeListener?.(evName, onPassiveRender));
     }
     if (evTypes.CHAT_CHANGED) {
       evSource.on(evTypes.CHAT_CHANGED, onChatChanged);
@@ -1401,6 +1957,7 @@ export function onActivate() {
 }
 
 export function onDisable() {
+  abortActiveAuxRequest();
   clearExtensionPrompt();
   if (scanTimer) {
     clearTimeout(scanTimer);

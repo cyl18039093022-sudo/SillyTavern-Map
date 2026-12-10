@@ -2230,6 +2230,8 @@ const __twMapCoreScope = {};
       strippedThoughtChars: stripped.strippedChars,
       addedLocations: [],
       addedProps: [],
+      updatedNpcs: [],
+      updatedNotes: [],
       movedTo: null,
       warnings: []
     };
@@ -2444,6 +2446,62 @@ const __twMapCoreScope = {};
       sc.elements.push(newPropEl);
       report.addedProps.push({ locationName: targetSceneLoc.name, propName: propName });
       report.changed = true;
+    }
+
+    // 4) 处理 <map_npc> 同步同伴或重要 NPC 位置（幂等，自动避开主角自身）
+    var npcRegex = /<map_npc>([\s\S]*?)<\/map_npc>/gi;
+    var npcMatch;
+    while ((npcMatch = npcRegex.exec(body)) !== null) {
+      var nf = parsePipeFields(npcMatch[1]);
+      var npcName = (nf['角色'] || nf['人物'] || nf['名称'] || nf['npc'] || nf['name'] || nf._first || '').trim();
+      var npcLocToken = (nf['地点'] || nf['位置'] || nf['location'] || '').trim();
+      if (!npcName || /^(?:主角|玩家|我|user|\{\{user\}\})$/i.test(npcName)) continue;
+
+      var npcTargetLoc = findLocationByNameOrKey(mapData, npcLocToken, false) || report.movedTo || playerLoc;
+      if (!npcTargetLoc || npcTargetLoc.scale === 'world' || npcTargetLoc.scale === 'region') continue;
+
+      mapData.atlas.actors = mapData.atlas.actors || [];
+      var existingActor = null;
+      for (var ni = 0; ni < mapData.atlas.actors.length; ni++) {
+        var ac = mapData.atlas.actors[ni];
+        if (ac && ac.actorKey !== 'player' && String(ac.displayName || '').trim() === npcName) {
+          existingActor = ac;
+          break;
+        }
+      }
+
+      if (existingActor) {
+        if (existingActor.locationKey !== npcTargetLoc.key) {
+          existingActor.locationKey = npcTargetLoc.key;
+          report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, created: false });
+          report.changed = true;
+        }
+      } else if (mapData.atlas.actors.length < 24) {
+        mapData.atlas.actors.push({
+          actorKey: 'npc_auto_' + hashSeed(npcName).toString(36),
+          displayName: npcName,
+          locationKey: npcTargetLoc.key
+        });
+        report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, created: true });
+        report.changed = true;
+      }
+    }
+
+    // 5) 处理 <map_note> 更新地点环境状态或简介（如场景遭异变破坏、封锁等）
+    var noteRegex = /<map_note>([\s\S]*?)<\/map_note>/gi;
+    var noteMatch;
+    while ((noteMatch = noteRegex.exec(body)) !== null) {
+      var tf = parsePipeFields(noteMatch[1]);
+      var noteLocToken = (tf['地点'] || tf['名称'] || tf['location'] || tf._first || '').trim();
+      var noteBrief = (tf['简介'] || tf['状态'] || tf['描述'] || tf['note'] || tf['brief'] || '').trim();
+      if (!noteBrief) continue;
+      var noteTargetLoc = findLocationByNameOrKey(mapData, noteLocToken, false) || report.movedTo || playerLoc;
+      if (!noteTargetLoc) continue;
+      if (noteTargetLoc.brief !== noteBrief) {
+        noteTargetLoc.brief = noteBrief;
+        report.updatedNotes.push({ locationName: noteTargetLoc.name, brief: noteBrief });
+        report.changed = true;
+      }
     }
 
     if (report.changed) {

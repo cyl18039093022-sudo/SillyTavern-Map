@@ -4,6 +4,8 @@
 .tw-ext-map-hide-tags map_pos,
 .tw-ext-map-hide-tags map_add,
 .tw-ext-map-hide-tags map_prop,
+.tw-ext-map-hide-tags map_npc,
+.tw-ext-map-hide-tags map_note,
 .tw-ext-map-hide-tags .tw-ext-map-hidden-tag {
   display: none !important;
 }
@@ -51,6 +53,73 @@
   opacity: 0.8;
   line-height: 1.45;
   margin: 0;
+}
+
+#tw-ext-map-settings .tw-ext-map-subbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(160, 168, 184, 0.28);
+  background: rgba(120, 128, 145, 0.08);
+}
+
+#tw-ext-map-settings .tw-ext-map-subbox[hidden] {
+  display: none !important;
+}
+
+#tw-ext-map-settings .tw-ext-map-set-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#tw-ext-map-settings .tw-ext-map-set-col > label {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+#tw-ext-map-settings .tw-ext-map-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#tw-ext-map-settings .tw-ext-map-full-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+#tw-ext-map-settings .tw-ext-map-flex-input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+#tw-ext-map-settings .tw-ext-map-aux-status {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(120, 128, 145, 0.14);
+}
+
+#tw-ext-map-settings .tw-ext-map-aux-status.is-ok {
+  background: rgba(53, 128, 76, 0.22);
+  color: #9CE0B0;
+}
+
+#tw-ext-map-settings .tw-ext-map-aux-status.is-err {
+  background: rgba(185, 58, 44, 0.24);
+  color: #FFB2A8;
 }
 
 /* 根容器与悬浮球 */
@@ -405,12 +474,17 @@
 
 .tw-ext-map-badge {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   background: #E6F0F5;
   color: #1F4C61;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tw-ext-map-badge.is-off {
