@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "minimum": {
+    "sillytavern": "1.12.0",
+    "tavernHelper": null
+  },
+  "requirements": [
+    {
+      "id": "host-context",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext",
+      "required": true,
+      "fallback": null
+    },
+    {
+      "id": "extension-prompt-injector",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().setExtensionPrompt",
+      "required": false,
+      "fallback": "自动注入提示词功能降级为手动复制规则文本"
+    },
+    {
+      "id": "chat-metadata-persistence",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().saveMetadata",
+      "required": false,
+      "fallback": "降级使用浏览器本地按聊天隔离的 localStorage 存档"
+    },
+    {
+      "id": "settings-persistence",
+      "owner": "sillytavern",
+      "symbol": "SillyTavern.getContext().saveSettingsDebounced",
+      "required": false,
+      "fallback": "设置改动仅在当前会话生效并写入本地缓存"
+    }
+  ]
+}

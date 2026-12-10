@@ -1,0 +1,1456 @@
+import { MapCore } from './map-core.mjs';
+import { JAPAN_BUREAU_PRESET } from './presets/japan-bureau.mjs';
+
+const MODULE_ID = 'tw_universal_map';
+const PROMPT_KEY = 'tw_universal_map_prompt';
+const META_KEY = 'tw_universal_map_v1';
+const LOCAL_KEY_PREFIX = 'tw_ext_map_chat_v1_';
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2.5;
+
+const TAG_GLOBAL_REGEX = /<(?:map_pos|map_add|map_prop)>[\s\S]*?<\/(?:map_pos|map_add|map_prop)>/gi;
+
+const DEFAULT_SETTINGS = Object.freeze({
+  enabled: true,
+  autoInject: true,
+  injectDepth: 1,
+  hideMessageTags: true,
+  showFab: true,
+  defaultStarter: 'blank'
+});
+
+const STARTER_OPTIONS = [
+  { value: 'blank', label: '空白随剧情生长（通用推荐）' },
+  { value: 'japan_bureau', label: '日本全域 · 特灾局防灾舆图' },
+  { value: 'modern', label: '现代都市（随机骨架）' },
+  { value: 'fantasy', label: '西幻冒险（随机骨架）' },
+  { value: 'xianxia', label: '修仙九州（随机骨架）' },
+  { value: 'cyber', label: '赛博废土（随机骨架）' }
+];
+
+let isBootstrapped = false;
+let mapData = null;
+let lastProcessedSig = '';
+let scanTimer = null;
+let chatObserver = null;
+const eventCleanups = [];
+const domCleanups = [];
+const refs = {};
+
+const uiState = {
+  open: false,
+  viewLayer: 'region',
+  activeRegionKey: '',
+  activeLocationKey: '',
+  selectedKey: '',
+  fogOfWar: true,
+  showDataDrawer: false,
+  mobileSheetExpanded: false,
+  cameras: {
+    world: { cx: 500, cy: 310, zoom: 1 },
+    region: { cx: 500, cy: 310, zoom: 1 },
+    scene: { cx: 400, cy: 260, zoom: 1 }
+  }
+};
+
+// --- 宿主上下文与设置管理 ---
+
+function getContextSafe() {
+  try {
+    return globalThis.SillyTavern?.getContext?.() || null;
+  } catch {
+    return null;
+  }
+}
+
+function getSettings() {
+  const ctx = getContextSafe();
+  if (ctx && ctx.extensionSettings && typeof ctx.extensionSettings === 'object') {
+    const existing = ctx.extensionSettings[MODULE_ID];
+    if (!existing || typeof existing !== 'object') {
+      ctx.extensionSettings[MODULE_ID] = { ...DEFAULT_SETTINGS };
+    } else {
+      ctx.extensionSettings[MODULE_ID] = { ...DEFAULT_SETTINGS, ...existing };
+    }
+    return ctx.extensionSettings[MODULE_ID];
+  }
+  try {
+    const cached = localStorage.getItem(MODULE_ID + '_settings');
+    if (cached) return { ...DEFAULT_SETTINGS, ...JSON.parse(cached) };
+  } catch {}
+  return { ...DEFAULT_SETTINGS };
+}
+
+function persistSettings(patch) {
+  const settings = getSettings();
+  if (patch && typeof patch === 'object') {
+    Object.assign(settings, patch);
+  }
+  const ctx = getContextSafe();
+  if (ctx && ctx.extensionSettings && typeof ctx.extensionSettings === 'object') {
+    ctx.extensionSettings[MODULE_ID] = settings;
+    try {
+      ctx.saveSettingsDebounced?.();
+    } catch {}
+  }
+  try {
+    localStorage.setItem(MODULE_ID + '_settings', JSON.stringify(settings));
+  } catch {}
+  return settings;
+}
+
+function notifyHost(message, type = 'info') {
+  try {
+    const t = globalThis.toastr;
+    if (t && typeof t[type] === 'function') {
+      t[type](message, '地图');
+    }
+  } catch {}
+  if (refs.statusText) {
+    refs.statusText.textContent = message;
+  }
+}
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null) continue;
+      if (k === 'className') node.className = v;
+      else if (k === 'textContent') node.textContent = v;
+      else if (k === 'checked') node.checked = Boolean(v);
+      else if (k === 'value') node.value = String(v);
+      else if (k === 'hidden') node.hidden = Boolean(v);
+      else if (k.startsWith('on') && typeof v === 'function') {
+        node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else {
+        node.setAttribute(k, String(v));
+      }
+    }
+  }
+  if (Array.isArray(children)) {
+    for (const child of children) {
+      if (child === null || child === undefined) continue;
+      if (typeof child === 'string') node.appendChild(document.createTextNode(child));
+      else node.appendChild(child);
+    }
+  }
+  return node;
+}
+
+// --- 通用起步地图与预设工厂 ---
+
+function createBlankGrowingMap(chatTitle) {
+  const title = chatTitle ? `${chatTitle} · 2D 舆图` : '当前旅程 · 2D 舆图';
+  const loc = {
+    key: 'loc_start',
+    name: '初始地点',
+    scale: 'room',
+    status: 'visited',
+    parent: 'reg_start',
+    sceneKey: 'scene_loc_start',
+    brief: '旅程起点。随着剧情推进，AI 输出新地点后会自动在此生长连通。',
+    position: [500, 310],
+    terrain: 'urban'
+  };
+  const data = {
+    schemaVersion: MapCore.SCHEMA_VERSION,
+    revision: 1,
+    meta: {
+      title,
+      theme: 'modern',
+      size: 'compact',
+      seed: 'blank-grow',
+      updatedAt: new Date().toISOString()
+    },
+    atlas: {
+      locations: [
+        {
+          key: 'world_root',
+          name: title,
+          scale: 'world',
+          status: 'visited',
+          parent: null,
+          brief: '随剧情自动生长的通用 2D 舆图。',
+          position: [500, 310],
+          terrain: 'plains'
+        },
+        {
+          key: 'reg_start',
+          name: '当前区域',
+          scale: 'region',
+          status: 'visited',
+          parent: 'world_root',
+          brief: '默认起步区域，后续新探索的地区与地点会自动挂接进来。',
+          position: [500, 310],
+          terrain: 'urban'
+        },
+        loc
+      ],
+      links: [],
+      actors: [
+        { actorKey: 'player', displayName: '主角', locationKey: 'loc_start' }
+      ]
+    },
+    scenes: {}
+  };
+  const sc = MapCore.generateSceneForLocation(loc, data, 'init');
+  data.scenes[sc.key] = sc;
+  loc.sceneKey = sc.key;
+  MapCore.syncHierarchyVisited(data);
+  return data;
+}
+
+function buildStarterMap(starterKey, seedOverride) {
+  const ctx = getContextSafe();
+  const charName = ctx?.name2 ? String(ctx.name2).trim() : '';
+
+  if (starterKey === 'japan_bureau') {
+    const ck = MapCore.validateMapData(JSON.parse(JSON.stringify(JAPAN_BUREAU_PRESET)));
+    if (ck.ok) return ck.data;
+  }
+  if (starterKey === 'modern' || starterKey === 'fantasy' || starterKey === 'xianxia' || starterKey === 'cyber') {
+    const seed = seedOverride || `${starterKey}-${Date.now().toString().slice(-4)}`;
+    return MapCore.generateMap({ theme: starterKey, size: 'standard', seed });
+  }
+  return createBlankGrowingMap(charName);
+}
+
+function getCurrentChatId() {
+  const ctx = getContextSafe();
+  if (ctx) {
+    if (ctx.chatId) return String(ctx.chatId);
+    if (ctx.groupId) return 'group_' + String(ctx.groupId);
+    if (ctx.characterId !== undefined && ctx.characterId !== null) {
+      return 'char_' + String(ctx.characterId);
+    }
+  }
+  return 'default_chat';
+}
+
+// --- 聊天独立存档读写（chatMetadata 优先 + localStorage 兜底） ---
+
+function loadMapStateForChat() {
+  const ctx = getContextSafe();
+  const settings = getSettings();
+  let loaded = null;
+
+  // 1. 优先从 SillyTavern 当前聊天的 chatMetadata 读取（绝不跨聊天缓存引用）
+  try {
+    const meta = ctx?.chatMetadata;
+    if (meta && meta[META_KEY]) {
+      const raw = typeof meta[META_KEY] === 'string' ? JSON.parse(meta[META_KEY]) : meta[META_KEY];
+      const ck = MapCore.validateMapData(raw);
+      if (ck.ok) loaded = ck.data;
+    }
+  } catch {}
+
+  // 2. 本地按 chatId 隔离兜底
+  if (!loaded) {
+    try {
+      const lsRaw = localStorage.getItem(LOCAL_KEY_PREFIX + getCurrentChatId());
+      if (lsRaw) {
+        const ckLs = MapCore.validateMapData(JSON.parse(lsRaw));
+        if (ckLs.ok) loaded = ckLs.data;
+      }
+    } catch {}
+  }
+
+  // 3. 新聊天按用户默认起步预设生成
+  if (!loaded) {
+    loaded = buildStarterMap(settings.defaultStarter || 'blank');
+  }
+
+  mapData = loaded;
+  alignPointersToPlayer();
+  fitCameraToContent('world');
+  fitCameraToContent('region');
+  fitCameraToContent('scene');
+  syncExtensionPrompt();
+}
+
+function saveMapStateForChat() {
+  if (!mapData) return;
+  mapData.meta = mapData.meta || {};
+  mapData.meta.updatedAt = new Date().toISOString();
+
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(mapData);
+  } catch {
+    return;
+  }
+
+  const ctx = getContextSafe();
+  try {
+    if (ctx && ctx.chatMetadata && typeof ctx.chatMetadata === 'object') {
+      ctx.chatMetadata[META_KEY] = JSON.parse(serialized);
+      ctx.saveMetadata?.();
+    }
+  } catch {}
+
+  try {
+    localStorage.setItem(LOCAL_KEY_PREFIX + getCurrentChatId(), serialized);
+  } catch {}
+
+  syncExtensionPrompt();
+}
+
+// --- 自动提示词注入（适配 Gemini 4 全系模型，支持一键开关与卸载清理） ---
+
+function buildAutoInjectPrompt(data) {
+  if (!data) return '';
+  const pLoc = MapCore.findLocation(data, MapCore.getPlayerLocationKey(data));
+  const pReg = pLoc ? MapCore.findLocation(data, pLoc.parent) : null;
+  const regions = MapCore.getRegions(data);
+
+  const lines = [];
+  lines.push('[2D 实时舆图联动指令 · 自动注入]');
+  lines.push(`世界图名：${(data.meta && data.meta.title) || '当前旅程舆图'}`);
+  if (pLoc) {
+    lines.push(`当前位置：${pReg ? `${pReg.name} / ` : ''}${pLoc.name}`);
+    if (pLoc.brief) lines.push(`当前场景概况：${pLoc.brief}`);
+    const nbs = MapCore.getConnectedNeighbors(data, pLoc.key);
+    if (nbs.length) {
+      lines.push('直接相连去处：' + nbs.map(n => `${n.target.name}(${n.link.label || '相连'})`).join('、'));
+    }
+  }
+
+  if (regions.length) {
+    lines.push('已知地理骨架（引用已有地点请优先复用原名）：');
+    for (const reg of regions.slice(0, 10)) {
+      const subs = MapCore.getLocationsInRegion(data, reg.key);
+      const subNames = subs.slice(0, 12).map(s => s.name).join('、') || '暂无细化地点';
+      lines.push(`- ${reg.name}：${subNames}`);
+    }
+  }
+
+  lines.push('');
+  lines.push('【输出规范（适配含思维链模型）】');
+  lines.push('1. 请勿在 <thought>/<thinking> 思考过程内输出任何地图标记，仅在正式回复最末尾附带。');
+  lines.push('2. 每轮正式回复末尾，用一行标注主角当前所在位置：');
+  lines.push('   <map_pos>地点: 当前地点名</map_pos>');
+  lines.push('3. 当剧情首次踏入地图里尚未出现的新地点时，在 <map_pos> 之前先附带一行新增声明（系统会自动排版连线并按蓝图绘出微缩 2D 平面图，无需输出坐标）：');
+  lines.push('   <map_add>名称: 新地点名 | 所属: 地区名 | 相连: 相邻已有地点名 | 蓝图: 室内场所/校园/住宅街区/车站/运河水街/港区/机构总部/古都社林/观测站/温泉乡/野外险境 | 简介: 一句话环境说明</map_add>');
+  lines.push('4. 若在当前场景中出现重要新物件、机关、线索或异常点，可按需附带一行：');
+  lines.push('   <map_prop>名称: 物件名 | 样式: 异变雷达/暖光灯/船只/沙发/会议桌/树木/岩石 | 位置: 中央/左上/右上/左下/右下</map_prop>');
+  lines.push('5. 如本轮未发生位置变动，保持输出当前所在位置的 <map_pos> 即可，无需重复 <map_add>。');
+
+  return lines.join('\n');
+}
+
+function clearExtensionPrompt() {
+  const ctx = getContextSafe();
+  if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return;
+  const pos = ctx.extension_prompt_types?.IN_CHAT ?? 1;
+  const role = ctx.extension_prompt_roles?.SYSTEM ?? 0;
+  try {
+    ctx.setExtensionPrompt(PROMPT_KEY, '', pos, 0, false, role);
+  } catch {}
+}
+
+function syncExtensionPrompt() {
+  const ctx = getContextSafe();
+  const settings = getSettings();
+  if (!ctx || typeof ctx.setExtensionPrompt !== 'function') return;
+
+  if (!settings.enabled || !settings.autoInject || !mapData) {
+    clearExtensionPrompt();
+    updateInjectBadge();
+    return;
+  }
+
+  const pos = ctx.extension_prompt_types?.IN_CHAT ?? 1;
+  const role = ctx.extension_prompt_roles?.SYSTEM ?? 0;
+  const depth = Math.max(0, Math.min(20, Number.isFinite(Number(settings.injectDepth)) ? Number(settings.injectDepth) : 1));
+  const promptText = buildAutoInjectPrompt(mapData);
+
+  try {
+    // 严格遵守 SillyTavern 签名：setExtensionPrompt(key, value, position, depth, scan, role)
+    ctx.setExtensionPrompt(PROMPT_KEY, promptText, pos, depth, false, role);
+  } catch {}
+  updateInjectBadge();
+}
+
+function updateInjectBadge() {
+  if (!refs.injectBadge) return;
+  const settings = getSettings();
+  const active = Boolean(settings.enabled && settings.autoInject);
+  refs.injectBadge.textContent = active ? '自动注入：开' : '自动注入：关';
+  refs.injectBadge.classList.toggle('is-off', !active);
+}
+
+// --- 聊天画面隐藏地图标记（不改动聊天原始数据，可一键恢复显示） ---
+
+function syncBodyHideClass() {
+  const settings = getSettings();
+  const shouldHide = Boolean(settings.enabled && settings.hideMessageTags);
+  document.body?.classList.toggle('tw-ext-map-hide-tags', shouldHide);
+}
+
+function wrapEscapedMapTagsInElement(rootEl) {
+  if (!rootEl) return;
+  const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+  const targets = [];
+  let node;
+  while ((node = walker.nextNode())) {
+    if (!node.nodeValue) continue;
+    if (node.parentElement && node.parentElement.closest('.tw-ext-map-hidden-tag, code, pre')) continue;
+    TAG_GLOBAL_REGEX.lastIndex = 0;
+    if (TAG_GLOBAL_REGEX.test(node.nodeValue)) {
+      targets.push(node);
+    }
+  }
+
+  for (const textNode of targets) {
+    const text = textNode.nodeValue || '';
+    TAG_GLOBAL_REGEX.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let lastIndex = 0;
+    let match;
+    while ((match = TAG_GLOBAL_REGEX.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const hiddenSpan = document.createElement('span');
+      hiddenSpan.className = 'tw-ext-map-hidden-tag';
+      hiddenSpan.textContent = match[0];
+      frag.appendChild(hiddenSpan);
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+      frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+}
+
+function hideTagsInChatDom() {
+  syncBodyHideClass();
+  const settings = getSettings();
+  if (!settings.enabled || !settings.hideMessageTags) return;
+  const mesTexts = document.querySelectorAll('#chat .mes .mes_text');
+  for (const elNode of mesTexts) {
+    wrapEscapedMapTagsInElement(elNode);
+  }
+}
+
+// --- 读取最新 AI 消息并应用 <map_add> / <map_prop> / <map_pos> ---
+
+function readLatestAiMessage() {
+  const ctx = getContextSafe();
+  if (ctx && Array.isArray(ctx.chat)) {
+    for (let i = ctx.chat.length - 1; i >= 0; i--) {
+      const m = ctx.chat[i];
+      if (m && !m.is_user && !m.is_system && typeof m.mes === 'string') {
+        return { id: String(i), text: m.mes };
+      }
+    }
+  }
+  return null;
+}
+
+function scanLatestMessageAndSync(force = false) {
+  const settings = getSettings();
+  if (!settings.enabled && !force) return;
+
+  hideTagsInChatDom();
+
+  const msg = readLatestAiMessage();
+  if (!msg || !msg.text) {
+    if (force) notifyHost('未读取到 AI 回复楼层，请先进入一段有对话的聊天。', 'warning');
+    return;
+  }
+
+  const sig = `${getCurrentChatId()}:${msg.id}:${msg.text.length}:${MapCore.hashSeed(msg.text.slice(-300))}`;
+  if (!force && sig === lastProcessedSig) return;
+  lastProcessedSig = sig;
+
+  if (!mapData) loadMapStateForChat();
+  const report = MapCore.applyAiReplyToMap(msg.text, mapData);
+
+  if (report.changed) {
+    if (report.movedTo) {
+      uiState.activeLocationKey = report.movedTo.key;
+      if (report.movedTo.parent) uiState.activeRegionKey = report.movedTo.parent;
+      uiState.selectedKey = report.movedTo.key;
+    } else if (report.addedLocations.length > 0) {
+      const newest = report.addedLocations[report.addedLocations.length - 1];
+      uiState.activeLocationKey = newest.key;
+      if (newest.parent) uiState.activeRegionKey = newest.parent;
+      uiState.selectedKey = newest.key;
+    }
+    fitCameraToContent('region');
+    saveMapStateForChat();
+    renderAll();
+
+    const notes = [];
+    if (report.addedLocations.length > 0) {
+      notes.push('新发现地点：' + report.addedLocations.map(l => l.name).join('、'));
+    }
+    if (report.movedTo) {
+      notes.push('当前位置：' + report.movedTo.name);
+    }
+    if (report.addedProps.length > 0) {
+      notes.push('新增场景物件：' + report.addedProps.map(p => p.propName).join('、'));
+    }
+    notifyHost(notes.join(' · '), 'success');
+  } else if (force) {
+    if (report.warnings.length > 0) {
+      notifyHost(report.warnings[0], 'warning');
+    } else {
+      notifyHost('已扫描最新回复，未发现新的地图变化标记。', 'info');
+    }
+  }
+}
+
+function scheduleScan() {
+  if (scanTimer) clearTimeout(scanTimer);
+  scanTimer = setTimeout(() => {
+    scanTimer = null;
+    scanLatestMessageAndSync(false);
+  }, 220);
+}
+
+// --- 镜头与视图控制 ---
+
+function getLayerBaseSize(layer) {
+  return layer === 'scene' ? [800, 520] : [1000, 620];
+}
+
+function getCamera(layer) {
+  const k = layer || uiState.viewLayer;
+  if (!uiState.cameras[k]) {
+    const sz = getLayerBaseSize(k);
+    uiState.cameras[k] = { cx: sz[0] / 2, cy: sz[1] / 2, zoom: 1 };
+  }
+  return uiState.cameras[k];
+}
+
+function computeLayerViewBox(layer) {
+  const k = layer || uiState.viewLayer;
+  const cam = getCamera(k);
+  const sz = getLayerBaseSize(k);
+  const vbW = sz[0] / cam.zoom;
+  const vbH = sz[1] / cam.zoom;
+  return [cam.cx - vbW / 2, cam.cy - vbH / 2, vbW, vbH];
+}
+
+function fitCameraToContent(layer) {
+  const k = layer || uiState.viewLayer;
+  const cam = getCamera(k);
+  const sz = getLayerBaseSize(k);
+  if (k === 'scene') {
+    cam.cx = sz[0] / 2;
+    cam.cy = sz[1] / 2;
+    cam.zoom = 1;
+    return;
+  }
+  const nodes = k === 'world'
+    ? MapCore.getRegions(mapData)
+    : MapCore.getLocationsInRegion(mapData, uiState.activeRegionKey);
+  if (!nodes || !nodes.length) {
+    cam.cx = sz[0] / 2;
+    cam.cy = sz[1] / 2;
+    cam.zoom = 1;
+    return;
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const padX = 150, padY = 115;
+  for (const n of nodes) {
+    const p = n.position || [500, 310];
+    if (p[0] - padX < minX) minX = p[0] - padX;
+    if (p[0] + padX > maxX) maxX = p[0] + padX;
+    if (p[1] - padY < minY) minY = p[1] - padY;
+    if (p[1] + padY > maxY) maxY = p[1] + padY;
+  }
+  const spanW = Math.max(sz[0] * 0.72, maxX - minX);
+  const spanH = Math.max(sz[1] * 0.72, maxY - minY);
+  cam.cx = Math.round((minX + maxX) / 2);
+  cam.cy = Math.round((minY + maxY) / 2);
+  cam.zoom = Math.max(MIN_ZOOM, Math.min(1.05, Number(Math.min(sz[0] / spanW, sz[1] / spanH).toFixed(3))));
+}
+
+function alignPointersToPlayer() {
+  const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
+  const regs = MapCore.getRegions(mapData);
+  if (pLoc) {
+    uiState.activeLocationKey = pLoc.key;
+    uiState.activeRegionKey = pLoc.parent || (regs[0] && regs[0].key) || '';
+    uiState.selectedKey = pLoc.key;
+  } else if (regs[0]) {
+    uiState.activeRegionKey = regs[0].key;
+    const sub = MapCore.getLocationsInRegion(mapData, regs[0].key);
+    uiState.activeLocationKey = (sub[0] && sub[0].key) || '';
+    uiState.selectedKey = uiState.activeLocationKey || regs[0].key;
+  }
+}
+
+function fillTavernInput(text) {
+  const box = document.querySelector('#send_textarea, #send_form textarea, #send_form input[type="text"]');
+  if (!box) {
+    notifyHost('未找到酒馆输入框，请手动输入：' + text, 'warning');
+    return;
+  }
+  const cur = box.value || '';
+  box.value = cur ? `${cur}\n${text}` : text;
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  box.focus();
+  closeDrawer();
+  notifyHost('已将前往行动填入输入框，确认后即可发送。', 'info');
+}
+
+// --- 渲染地图画布与详情/预设/存档侧边栏 ---
+
+function zoomBy(factor) {
+  const cam = getCamera(uiState.viewLayer);
+  cam.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((cam.zoom * factor).toFixed(3))));
+  updateZoomText();
+  renderCanvas();
+}
+
+function updateZoomText() {
+  if (refs.btnZoomPct) {
+    refs.btnZoomPct.textContent = Math.round(getCamera(uiState.viewLayer).zoom * 100) + '%';
+  }
+}
+
+function renderCanvas() {
+  if (!refs.svgHost || !mapData) return;
+  const vb = computeLayerViewBox(uiState.viewLayer);
+  let svg = '';
+  if (uiState.viewLayer === 'world') {
+    svg = MapCore.renderWorldSvg(mapData, {
+      selectedKey: uiState.selectedKey,
+      fogOfWar: uiState.fogOfWar,
+      mode: 'play',
+      viewBox: vb
+    });
+  } else if (uiState.viewLayer === 'region') {
+    svg = MapCore.renderRegionSvg(mapData, uiState.activeRegionKey, {
+      selectedKey: uiState.selectedKey,
+      fogOfWar: uiState.fogOfWar,
+      mode: 'play',
+      viewBox: vb
+    });
+  } else {
+    svg = MapCore.renderSceneSvg(mapData, uiState.activeLocationKey, {
+      selectedId: '',
+      mode: 'play',
+      viewBox: vb
+    });
+  }
+  refs.svgHost.innerHTML = svg;
+}
+
+function renderSidePanel() {
+  if (!refs.sidePanel || !mapData) return;
+  refs.sidePanel.textContent = '';
+  refs.sidePanel.classList.toggle('is-expanded', Boolean(uiState.mobileSheetExpanded));
+
+  const pKey = MapCore.getPlayerLocationKey(mapData);
+  const pLoc = MapCore.findLocation(mapData, pKey);
+  const pReg = pLoc ? MapCore.findLocation(mapData, pLoc.parent) : null;
+  const viewLoc = MapCore.findLocation(mapData, uiState.selectedKey) || pLoc;
+
+  // 移动端单行折叠栏（展开/收起详情与出口）
+  refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-mobile-bar' }, [
+    el('span', {
+      style: 'font-size:13px;font-weight:700;color:#22262C;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
+      textContent: '当前：' + (pLoc ? pLoc.name : '未定位')
+    }),
+    el('button', {
+      type: 'button',
+      className: 'tw-ext-map-btn',
+      style: 'min-height:30px;padding:3px 9px;font-size:12px;',
+      textContent: uiState.mobileSheetExpanded ? '收起详情 ▾' : '展开出口 ▴',
+      onClick: () => {
+        uiState.mobileSheetExpanded = !uiState.mobileSheetExpanded;
+        refs.sidePanel.classList.toggle('is-expanded', uiState.mobileSheetExpanded);
+        renderSidePanel();
+      }
+    })
+  ]));
+
+  // 1. 当前位置卡
+  refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+    el('h3', { textContent: '当前所在：' + (pLoc ? pLoc.name : '未设定') }),
+    el('p', { textContent: (pReg ? `[${pReg.name}] ` : '') + ((pLoc && pLoc.brief) || '') }),
+    el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+      el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+        textContent: '查看此处 2D 平面图',
+        onClick: () => {
+          if (!pLoc) return;
+          uiState.activeLocationKey = pLoc.key;
+          uiState.viewLayer = 'scene';
+          fitCameraToContent('scene');
+          renderAll();
+        }
+      })
+    ])
+  ]));
+
+  // 2. 选中查看地点卡
+  if (viewLoc && viewLoc.scale !== 'region' && (!pLoc || viewLoc.key !== pLoc.key)) {
+    const vReg = MapCore.findLocation(mapData, viewLoc.parent);
+    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+      el('h3', { textContent: '正在查看：' + viewLoc.name }),
+      el('p', { textContent: (vReg ? `[${vReg.name}] ` : '') + (viewLoc.brief || '暂无说明') }),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          textContent: '查看其 2D 平面',
+          onClick: () => {
+            uiState.activeLocationKey = viewLoc.key;
+            uiState.viewLayer = 'scene';
+            fitCameraToContent('scene');
+            renderAll();
+          }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+          textContent: '写入输入框：前往此地',
+          onClick: () => {
+            const crossTxt = vReg && pReg && vReg.key !== pReg.key ? `${vReg.name}的` : '';
+            fillTavernInput(`我动身前往${crossTxt}「${viewLoc.name}」。`);
+          }
+        })
+      ])
+    ]));
+  }
+
+  // 3. 相邻出口卡
+  if (pLoc) {
+    const nbs = MapCore.getConnectedNeighbors(mapData, pLoc.key);
+    const listBox = el('div', { className: 'tw-ext-map-exits' });
+    for (const nb of nbs) {
+      const tReg = MapCore.findLocation(mapData, nb.target.parent);
+      const crossLabel = (tReg && pReg && tReg.key !== pReg.key) ? `[${tReg.name}] ` : '';
+      listBox.appendChild(el('div', { className: 'tw-ext-map-exit-row' }, [
+        el('span', { textContent: crossLabel + nb.target.name }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          style: 'min-height:32px;padding:4px 10px;font-size:12px;',
+          textContent: '前往',
+          onClick: () => {
+            fillTavernInput(`我沿着${nb.link.label || '道路'}前往「${nb.target.name}」。`);
+          }
+        })
+      ]));
+    }
+    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+      el('h3', { textContent: '相邻可直达去处' }),
+      nbs.length ? listBox : el('p', { textContent: '当前无直接相邻通道，随着剧情探索新地点会自动连通。' })
+    ]));
+  }
+
+  // 4. 预设切换与 JSON 存档双向互通面板
+  if (uiState.showDataDrawer) {
+    const presetSelect = el('select', { className: 'tw-ext-map-input' }, STARTER_OPTIONS.map(opt => (
+      el('option', { value: opt.value, textContent: opt.label })
+    )));
+    presetSelect.value = getSettings().defaultStarter || 'blank';
+
+    const seedInput = el('input', {
+      type: 'text',
+      className: 'tw-ext-map-input',
+      placeholder: '可选随机种子（仅随机题材生效）'
+    });
+
+    const jsonArea = el('textarea', { className: 'tw-ext-map-data-box', spellcheck: 'false' });
+    jsonArea.value = JSON.stringify(mapData, null, 2);
+
+    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+      el('h3', { textContent: '切换预设 / 生成新图（仅影响当前聊天）' }),
+      el('div', { className: 'tw-ext-map-form-row' }, [
+        el('label', { textContent: '选择地图模板或预设' }),
+        presetSelect
+      ]),
+      el('div', { className: 'tw-ext-map-form-row' }, [
+        el('label', { textContent: '随机种子（留空自动生成）' }),
+        seedInput
+      ]),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+          textContent: '应用到当前聊天',
+          onClick: () => {
+            mapData = buildStarterMap(presetSelect.value, seedInput.value.trim());
+            alignPointersToPlayer();
+            fitCameraToContent('world');
+            fitCameraToContent('region');
+            fitCameraToContent('scene');
+            saveMapStateForChat();
+            renderAll();
+            notifyHost('已为当前聊天切换新地图并更新自动注入提示词！', 'success');
+          }
+        })
+      ])
+    ]));
+
+    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+      el('h3', { textContent: 'JSON 存档导入 / 导出（与本地制图台互通）' }),
+      jsonArea,
+      el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+          textContent: '从上方 JSON 覆盖载入',
+          onClick: () => {
+            try {
+              const parsed = JSON.parse(jsonArea.value);
+              const ck = MapCore.validateMapData(parsed);
+              if (!ck.ok) {
+                notifyHost('JSON 校验失败：' + ck.error, 'error');
+                return;
+              }
+              mapData = ck.data;
+              alignPointersToPlayer();
+              fitCameraToContent('world');
+              fitCameraToContent('region');
+              fitCameraToContent('scene');
+              saveMapStateForChat();
+              renderAll();
+              notifyHost('已导入新地图存档并保存到当前聊天！', 'success');
+            } catch (err) {
+              notifyHost('JSON 格式有误：' + err.message, 'error');
+            }
+          }
+        })
+      ])
+    ]));
+  }
+}
+
+function renderAll() {
+  if (!mapData) return;
+  const settings = getSettings();
+  const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
+
+  if (refs.fab) {
+    refs.fab.hidden = !(settings.enabled && settings.showFab);
+  }
+  if (refs.fabLabel) {
+    refs.fabLabel.textContent = '地图 · ' + (pLoc ? pLoc.name : '未定位');
+  }
+  if (refs.titleText) {
+    refs.titleText.textContent = (mapData.meta && mapData.meta.title) || '2D 地图';
+  }
+  if (refs.tabWorld) refs.tabWorld.setAttribute('aria-selected', String(uiState.viewLayer === 'world'));
+  if (refs.tabRegion) refs.tabRegion.setAttribute('aria-selected', String(uiState.viewLayer === 'region'));
+  if (refs.tabScene) refs.tabScene.setAttribute('aria-selected', String(uiState.viewLayer === 'scene'));
+
+  updateZoomText();
+  updateInjectBadge();
+
+  if (uiState.open) {
+    renderCanvas();
+    renderSidePanel();
+  }
+}
+
+function openDrawer() {
+  if (!mapData) loadMapStateForChat();
+  uiState.open = true;
+  if (refs.backdrop) refs.backdrop.hidden = false;
+  fitCameraToContent(uiState.viewLayer);
+  renderAll();
+  refs.btnClose?.focus();
+}
+
+function closeDrawer() {
+  uiState.open = false;
+  if (refs.backdrop) refs.backdrop.hidden = true;
+  if (refs.fab && !refs.fab.hidden) refs.fab.focus();
+}
+
+function toggleDrawer() {
+  if (uiState.open) closeDrawer();
+  else openDrawer();
+}
+
+// --- 悬浮球拖拽贴边 + 画布手势（滚轮 / 双指捏合 / 单指平移） ---
+
+function bindFabDragAndClick(fab) {
+  let st = null;
+  fab.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = fab.getBoundingClientRect();
+    st = { id: e.pointerId, sx: e.clientX, sy: e.clientY, left: rect.left, top: rect.top, moved: false };
+    try { fab.setPointerCapture(e.pointerId); } catch {}
+  });
+  fab.addEventListener('pointermove', e => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.sx, dy = e.clientY - st.sy;
+    if (!st.moved && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+      st.moved = true;
+      fab.classList.add('is-dragging');
+    }
+    if (!st.moved) return;
+    const nx = Math.max(8, Math.min(window.innerWidth - fab.offsetWidth - 8, st.left + dx));
+    const ny = Math.max(8, Math.min(window.innerHeight - fab.offsetHeight - 8, st.top + dy));
+    fab.style.left = nx + 'px';
+    fab.style.top = ny + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+  });
+  const endFab = e => {
+    if (!st || e.pointerId !== st.id) return;
+    const wasMoved = st.moved;
+    st = null;
+    fab.classList.remove('is-dragging');
+    try { fab.releasePointerCapture(e.pointerId); } catch {}
+    if (wasMoved) {
+      const r = fab.getBoundingClientRect();
+      const snapLeft = (r.left + r.width / 2) < window.innerWidth / 2
+        ? 8
+        : Math.max(8, window.innerWidth - r.width - 8);
+      fab.style.left = snapLeft + 'px';
+    } else {
+      toggleDrawer();
+    }
+  };
+  fab.addEventListener('pointerup', endFab);
+  fab.addEventListener('pointercancel', endFab);
+}
+
+function bindCanvasInteractions(svgHost) {
+  let pan = null;
+  let rafId = null;
+  const activeTouch = {};
+  let pinch = null;
+
+  function sched() {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      updateZoomText();
+      renderCanvas();
+    });
+  }
+
+  svgHost.addEventListener('wheel', e => {
+    const svgEl = svgHost.querySelector('svg');
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    e.preventDefault();
+    const cam = getCamera(uiState.viewLayer);
+    const sz = getLayerBaseSize(uiState.viewLayer);
+    const oldVb = computeLayerViewBox(uiState.viewLayer);
+    const relX = (e.clientX - rect.left) / rect.width;
+    const relY = (e.clientY - rect.top) / rect.height;
+    const wx = oldVb[0] + relX * oldVb[2];
+    const wy = oldVb[1] + relY * oldVb[3];
+    const f = e.deltaY < 0 ? 1.14 : (1 / 1.14);
+    const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((cam.zoom * f).toFixed(3))));
+    if (nz === cam.zoom) return;
+    const nw = sz[0] / nz, nh = sz[1] / nz;
+    cam.zoom = nz;
+    cam.cx = (wx - relX * nw) + nw / 2;
+    cam.cy = (wy - relY * nh) + nh / 2;
+    sched();
+  }, { passive: false });
+
+  svgHost.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    if (e.pointerType === 'touch') {
+      activeTouch[e.pointerId] = { x: e.clientX, y: e.clientY };
+      const tIds = Object.keys(activeTouch);
+      if (tIds.length === 2) {
+        pan = null;
+        svgHost.classList.remove('is-panning');
+        const pA = activeTouch[tIds[0]], pB = activeTouch[tIds[1]];
+        const camP = getCamera(uiState.viewLayer);
+        pinch = {
+          startDist: Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y)),
+          startZoom: camP.zoom
+        };
+        e.preventDefault();
+        return;
+      }
+    }
+
+    const cross = e.target.closest('.cross-region-exit');
+    if (cross) {
+      const cKey = cross.getAttribute('data-node-key');
+      const cReg = cross.getAttribute('data-cross-region');
+      if (cReg) {
+        uiState.activeRegionKey = cReg;
+        uiState.selectedKey = cKey || '';
+        uiState.viewLayer = 'region';
+        fitCameraToContent('region');
+        renderAll();
+      }
+      return;
+    }
+
+    const nodeEl = e.target.closest('.map-node');
+    if (nodeEl) {
+      const nk = nodeEl.getAttribute('data-node-key');
+      const nodeObj = MapCore.findLocation(mapData, nk);
+      if (nodeObj) {
+        uiState.selectedKey = nk;
+        if (nodeObj.scale === 'region') {
+          uiState.activeRegionKey = nk;
+          if (uiState.viewLayer === 'world') {
+            uiState.viewLayer = 'region';
+            fitCameraToContent('region');
+          }
+        } else {
+          uiState.activeLocationKey = nk;
+          if (nodeObj.parent) uiState.activeRegionKey = nodeObj.parent;
+        }
+        renderAll();
+      }
+      return;
+    }
+
+    const svgEl = svgHost.querySelector('svg');
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const vb = computeLayerViewBox(uiState.viewLayer);
+    const cam = getCamera(uiState.viewLayer);
+    pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, scx: cam.cx, scy: cam.cy, sxRatio: vb[2] / rect.width, syRatio: vb[3] / rect.height };
+    svgHost.classList.add('is-panning');
+    e.preventDefault();
+  });
+
+  const onMove = e => {
+    if (e.pointerType === 'touch' && activeTouch[e.pointerId]) {
+      activeTouch[e.pointerId].x = e.clientX;
+      activeTouch[e.pointerId].y = e.clientY;
+      if (pinch) {
+        const tIds = Object.keys(activeTouch);
+        if (tIds.length >= 2) {
+          const pA = activeTouch[tIds[0]], pB = activeTouch[tIds[1]];
+          const dist = Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y));
+          const camP = getCamera(uiState.viewLayer);
+          camP.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((pinch.startZoom * (dist / pinch.startDist)).toFixed(3))));
+          sched();
+          return;
+        }
+      }
+    }
+    if (!pan || e.pointerId !== pan.id) return;
+    const cam = getCamera(uiState.viewLayer);
+    cam.cx = Math.round(pan.scx - (e.clientX - pan.sx) * pan.sxRatio);
+    cam.cy = Math.round(pan.scy - (e.clientY - pan.sy) * pan.syRatio);
+    sched();
+  };
+
+  const onUp = e => {
+    if (e.pointerType === 'touch' && activeTouch[e.pointerId]) {
+      delete activeTouch[e.pointerId];
+      if (Object.keys(activeTouch).length < 2) pinch = null;
+    }
+    if (!pan || e.pointerId !== pan.id) return;
+    pan = null;
+    svgHost.classList.remove('is-panning');
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  domCleanups.push(() => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  });
+}
+
+// --- 挂载主界面、酒馆扩展设置面板与扩展菜单入口 ---
+
+function mountMainOverlay() {
+  document.getElementById('tw-ext-map-root')?.remove();
+
+  const fabDot = el('span', { id: 'tw-ext-map-fab-dot' });
+  const fabLabel = el('span', { id: 'tw-ext-map-fab-label', textContent: '地图' });
+  const fab = el('button', {
+    id: 'tw-ext-map-fab',
+    type: 'button',
+    'aria-label': '打开 2D 地图面板'
+  }, [fabDot, fabLabel]);
+
+  const tabWorld = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '世界图', onClick: () => { uiState.viewLayer = 'world'; fitCameraToContent('world'); renderAll(); } });
+  const tabRegion = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '地区图', onClick: () => { uiState.viewLayer = 'region'; fitCameraToContent('region'); renderAll(); } });
+  const tabScene = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '场景平面', onClick: () => { uiState.viewLayer = 'scene'; fitCameraToContent('scene'); renderAll(); } });
+  const btnClose = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '关闭', 'aria-label': '关闭地图面板', onClick: closeDrawer });
+
+  const titleText = el('span', { className: 'tw-ext-map-title', textContent: '2D 地图' });
+  const injectBadge = el('span', { className: 'tw-ext-map-badge', textContent: '自动注入：开' });
+
+  const head = el('div', { className: 'tw-ext-map-head' }, [
+    el('div', { className: 'tw-ext-map-head-row' }, [
+      el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0;' }, [titleText, injectBadge]),
+      btnClose
+    ]),
+    el('div', { className: 'tw-ext-map-tabs' }, [tabWorld, tabRegion, tabScene])
+  ]);
+
+  const chkFog = el('input', {
+    type: 'checkbox',
+    checked: true,
+    onChange: e => { uiState.fogOfWar = e.target.checked; renderCanvas(); }
+  });
+  const btnFocus = el('button', {
+    type: 'button',
+    className: 'tw-ext-map-btn',
+    textContent: '回到主角',
+    onClick: () => {
+      alignPointersToPlayer();
+      if (uiState.viewLayer === 'world') uiState.viewLayer = 'region';
+      fitCameraToContent(uiState.viewLayer);
+      renderAll();
+    }
+  });
+  const btnScan = el('button', {
+    type: 'button',
+    className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+    textContent: '重扫回复',
+    onClick: () => { scanLatestMessageAndSync(true); }
+  });
+  const btnDataToggle = el('button', {
+    type: 'button',
+    className: 'tw-ext-map-btn',
+    textContent: '预设/存档',
+    onClick: () => {
+      uiState.showDataDrawer = !uiState.showDataDrawer;
+      if (uiState.showDataDrawer) uiState.mobileSheetExpanded = true;
+      renderSidePanel();
+      if (uiState.showDataDrawer && refs.sidePanel) {
+        refs.sidePanel.scrollTop = refs.sidePanel.scrollHeight;
+      }
+    }
+  });
+
+  const btnZoomOut = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '-', 'aria-label': '缩小视野', onClick: () => zoomBy(1 / 1.25) });
+  const btnZoomPct = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '100%', 'aria-label': '全览适配', onClick: () => { fitCameraToContent(uiState.viewLayer); renderCanvas(); updateZoomText(); } });
+  const btnZoomIn = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '+', 'aria-label': '放大视野', onClick: () => zoomBy(1.25) });
+
+  const subbar = el('div', { className: 'tw-ext-map-subbar' }, [
+    el('div', { className: 'tw-ext-map-subbar-group' }, [
+      el('label', { className: 'tw-ext-map-fog-label' }, [chkFog, el('span', { textContent: '迷雾' })]),
+      btnFocus,
+      btnScan,
+      btnDataToggle
+    ]),
+    el('div', { className: 'tw-ext-map-subbar-group' }, [btnZoomOut, btnZoomPct, btnZoomIn])
+  ]);
+
+  const svgHost = el('div', { className: 'tw-ext-map-svg-host' });
+  const canvasWrap = el('div', { className: 'tw-ext-map-canvas-wrap' }, [svgHost]);
+  const sidePanel = el('aside', { className: 'tw-ext-map-side' });
+  const body = el('div', { className: 'tw-ext-map-body' }, [canvasWrap, sidePanel]);
+
+  const statusText = el('span', { textContent: '双指/滚轮缩放 · 拖空白平移 · 点节点查看与切换' });
+  const foot = el('div', { className: 'tw-ext-map-foot' }, [statusText]);
+
+  const modal = el('div', { id: 'tw-ext-map-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '2D 地图面板' }, [head, subbar, body, foot]);
+  const backdrop = el('div', { id: 'tw-ext-map-backdrop', hidden: true }, [modal]);
+  backdrop.addEventListener('click', e => {
+    if (e.target === backdrop) closeDrawer();
+  });
+
+  const root = el('div', { id: 'tw-ext-map-root', 'data-extension-id': MODULE_ID }, [fab, backdrop]);
+  document.body.appendChild(root);
+
+  Object.assign(refs, {
+    root, fab, fabLabel, backdrop, titleText, injectBadge,
+    tabWorld, tabRegion, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
+  });
+
+  bindFabDragAndClick(fab);
+  bindCanvasInteractions(svgHost);
+
+  const onKey = e => {
+    if (e.key === 'Escape' && uiState.open) closeDrawer();
+  };
+  document.addEventListener('keydown', onKey);
+  domCleanups.push(() => document.removeEventListener('keydown', onKey));
+
+  const onViewportResize = () => {
+    const vv = window.visualViewport;
+    if (vv && refs.fab) {
+      const kbOpen = vv.height < window.innerHeight * 0.72;
+      refs.fab.classList.toggle('is-kb-hidden', kbOpen);
+    }
+    if (refs.fab && refs.fab.style.left) {
+      const curLeft = parseFloat(refs.fab.style.left) || 8;
+      const curTop = parseFloat(refs.fab.style.top) || 80;
+      const maxL = Math.max(8, window.innerWidth - refs.fab.offsetWidth - 8);
+      const maxT = Math.max(8, window.innerHeight - refs.fab.offsetHeight - 8);
+      refs.fab.style.left = Math.max(8, Math.min(maxL, curLeft)) + 'px';
+      refs.fab.style.top = Math.max(8, Math.min(maxT, curTop)) + 'px';
+    }
+  };
+  window.addEventListener('resize', onViewportResize);
+  domCleanups.push(() => window.removeEventListener('resize', onViewportResize));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', onViewportResize);
+    domCleanups.push(() => window.visualViewport.removeEventListener('resize', onViewportResize));
+  }
+}
+
+function mountSettingsPanel() {
+  document.getElementById('tw-ext-map-settings')?.remove();
+  const container = document.getElementById('extensions_settings2') || document.getElementById('extensions_settings');
+  if (!container) return;
+
+  const settings = getSettings();
+
+  const chkEnabled = el('input', {
+    type: 'checkbox',
+    checked: settings.enabled,
+    onChange: e => {
+      persistSettings({ enabled: e.target.checked });
+      syncBodyHideClass();
+      syncExtensionPrompt();
+      renderAll();
+    }
+  });
+
+  const chkAutoInject = el('input', {
+    type: 'checkbox',
+    checked: settings.autoInject,
+    onChange: e => {
+      persistSettings({ autoInject: e.target.checked });
+      syncExtensionPrompt();
+      notifyHost(e.target.checked ? '已开启自动注入地图提示词。' : '已暂停自动注入地图提示词。', 'info');
+    }
+  });
+
+  const chkHideTags = el('input', {
+    type: 'checkbox',
+    checked: settings.hideMessageTags,
+    onChange: e => {
+      persistSettings({ hideMessageTags: e.target.checked });
+      hideTagsInChatDom();
+    }
+  });
+
+  const chkShowFab = el('input', {
+    type: 'checkbox',
+    checked: settings.showFab,
+    onChange: e => {
+      persistSettings({ showFab: e.target.checked });
+      renderAll();
+    }
+  });
+
+  const depthSelect = el('select', { className: 'text_pole tw-ext-map-select' }, [
+    el('option', { value: '0', textContent: '深度 0（最末尾）' }),
+    el('option', { value: '1', textContent: '深度 1（推荐）' }),
+    el('option', { value: '2', textContent: '深度 2' }),
+    el('option', { value: '4', textContent: '深度 4' })
+  ]);
+  depthSelect.value = String(settings.injectDepth ?? 1);
+  depthSelect.addEventListener('change', () => {
+    persistSettings({ injectDepth: Number(depthSelect.value) });
+    syncExtensionPrompt();
+  });
+
+  const starterSelect = el('select', { className: 'text_pole tw-ext-map-select' }, STARTER_OPTIONS.map(opt => (
+    el('option', { value: opt.value, textContent: opt.label })
+  )));
+  starterSelect.value = settings.defaultStarter || 'blank';
+  starterSelect.addEventListener('change', () => {
+    persistSettings({ defaultStarter: starterSelect.value });
+  });
+
+  const drawerContent = el('div', { className: 'inline-drawer-content tw-ext-map-set-body' }, [
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('label', { className: 'tw-ext-map-check' }, [chkEnabled, el('span', { textContent: '启用「地图」扩展' })]),
+      el('label', { className: 'tw-ext-map-check' }, [chkShowFab, el('span', { textContent: '显示屏幕悬浮按钮' })])
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('label', { className: 'tw-ext-map-check' }, [chkAutoInject, el('span', { textContent: '自动注入地图规则提示词（适配 Gemini 4）' })])
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('label', { className: 'tw-ext-map-check' }, [chkHideTags, el('span', { textContent: '自动隐藏聊天正文中的地图标签' })])
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('span', { style: 'font-size:12.5px;', textContent: '提示词注入深度：' }),
+      depthSelect
+    ]),
+    el('div', { className: 'tw-ext-map-set-row' }, [
+      el('span', { style: 'font-size:12.5px;', textContent: '新聊天默认地图：' }),
+      starterSelect
+    ]),
+    el('div', { className: 'tw-ext-map-set-actions' }, [
+      el('button', { type: 'button', className: 'menu_button', textContent: '打开 2D 地图面板', onClick: openDrawer }),
+      el('button', { type: 'button', className: 'menu_button', textContent: '立即重扫最新回复', onClick: () => scanLatestMessageAndSync(true) })
+    ]),
+    el('p', {
+      className: 'tw-ext-map-set-hint',
+      textContent: '开启自动注入后，无需手动贴世界书或导正则；每段聊天各自保存独立地图进度，可在地图面板的「预设/存档」里一键切换日本全域预设或导入本地制图台 JSON。'
+    })
+  ]);
+
+  const headerBtn = el('div', { className: 'inline-drawer-toggle inline-drawer-header' }, [
+    el('b', { textContent: '地图（2D 交互舆图）' }),
+    el('div', { className: 'inline-drawer-icon fa-solid fa-circle-chevron-down down' })
+  ]);
+
+  const wrapper = el('div', { id: 'tw-ext-map-settings', className: 'inline-drawer' }, [headerBtn, drawerContent]);
+  container.appendChild(wrapper);
+  refs.settingsWrapper = wrapper;
+}
+
+function mountWandMenuEntry() {
+  document.getElementById('tw-ext-map-wand-item')?.remove();
+  const menu = document.getElementById('extensionsMenu');
+  if (!menu) return;
+
+  const item = el('div', {
+    id: 'tw-ext-map-wand-item',
+    className: 'list-group-item flex-container flexGap5 interactable',
+    tabindex: '0',
+    role: 'button',
+    onClick: openDrawer
+  }, [
+    el('i', { className: 'fa-solid fa-map-location-dot' }),
+    el('span', { textContent: '打开 2D 地图' })
+  ]);
+  menu.appendChild(item);
+  refs.wandItem = item;
+}
+
+// --- 绑定酒馆宿主事件与 DOM 观察器 ---
+
+function bindHostEvents() {
+  const ctx = getContextSafe();
+  const evSource = ctx?.eventSource;
+  const evTypes = ctx?.eventTypes || ctx?.event_types || {};
+
+  if (evSource && typeof evSource.on === 'function') {
+    const onMessageLike = () => scheduleScan();
+    const onChatChanged = () => {
+      lastProcessedSig = '';
+      loadMapStateForChat();
+      renderAll();
+      setTimeout(hideTagsInChatDom, 120);
+    };
+    const onBeforeGen = () => syncExtensionPrompt();
+
+    const msgEvents = [
+      evTypes.MESSAGE_RECEIVED,
+      evTypes.MESSAGE_EDITED,
+      evTypes.MESSAGE_SWIPED,
+      evTypes.CHARACTER_MESSAGE_RENDERED
+    ].filter(Boolean);
+
+    for (const evName of msgEvents) {
+      evSource.on(evName, onMessageLike);
+      eventCleanups.push(() => evSource.removeListener?.(evName, onMessageLike));
+    }
+    if (evTypes.CHAT_CHANGED) {
+      evSource.on(evTypes.CHAT_CHANGED, onChatChanged);
+      eventCleanups.push(() => evSource.removeListener?.(evTypes.CHAT_CHANGED, onChatChanged));
+    }
+    if (evTypes.GENERATION_STARTED) {
+      evSource.on(evTypes.GENERATION_STARTED, onBeforeGen);
+      eventCleanups.push(() => evSource.removeListener?.(evTypes.GENERATION_STARTED, onBeforeGen));
+    }
+  }
+
+  // 监听 #chat DOM 渲染新楼层，自动隐藏转义后的地图标记
+  const chatEl = document.getElementById('chat');
+  if (chatEl && typeof MutationObserver === 'function') {
+    chatObserver = new MutationObserver(() => {
+      const settings = getSettings();
+      if (settings.enabled && settings.hideMessageTags) {
+        hideTagsInChatDom();
+      }
+    });
+    chatObserver.observe(chatEl, { childList: true, subtree: true });
+  }
+}
+
+// --- 生命周期钩子（与 manifest.json 声明严格一致） ---
+
+function bootstrapExtension() {
+  if (isBootstrapped) return;
+  isBootstrapped = true;
+
+  getSettings();
+  mountMainOverlay();
+  mountSettingsPanel();
+  mountWandMenuEntry();
+  loadMapStateForChat();
+  bindHostEvents();
+  renderAll();
+  hideTagsInChatDom();
+  scheduleScan();
+}
+
+export function onActivate() {
+  // activate 钩子仅执行轻量同步初始化，并安排宿主就绪后的挂载
+  getSettings();
+  if (typeof document !== 'undefined' && document.body) {
+    bootstrapExtension();
+  }
+}
+
+export function onDisable() {
+  clearExtensionPrompt();
+  if (scanTimer) {
+    clearTimeout(scanTimer);
+    scanTimer = null;
+  }
+  if (chatObserver) {
+    chatObserver.disconnect();
+    chatObserver = null;
+  }
+  while (eventCleanups.length) {
+    try { eventCleanups.pop()(); } catch {}
+  }
+  while (domCleanups.length) {
+    try { domCleanups.pop()(); } catch {}
+  }
+  if (typeof document !== 'undefined') {
+    document.body?.classList.remove('tw-ext-map-hide-tags');
+  }
+  refs.root?.remove();
+  refs.settingsWrapper?.remove();
+  refs.wandItem?.remove();
+  isBootstrapped = false;
+}
+
+export function onClean() {
+  onDisable();
+}
+
+// 兼容经典第三方扩展自动加载方式（SillyTavern 在应用启动时 import index.js）
+if (typeof document !== 'undefined') {
+  const startWhenReady = () => {
+    const ctx = getContextSafe();
+    const evSource = ctx?.eventSource;
+    const appReady = ctx?.eventTypes?.APP_READY || ctx?.event_types?.APP_READY;
+    if (document.getElementById('extensions_settings2') || document.getElementById('extensions_settings') || document.getElementById('chat')) {
+      bootstrapExtension();
+    } else if (evSource && appReady) {
+      const onceReady = () => {
+        evSource.removeListener?.(appReady, onceReady);
+        bootstrapExtension();
+      };
+      evSource.on(appReady, onceReady);
+    } else {
+      bootstrapExtension();
+    }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startWhenReady, { once: true });
+  } else {
+    queueMicrotask(startWhenReady);
+  }
+}
