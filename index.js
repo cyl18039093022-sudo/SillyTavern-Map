@@ -542,8 +542,8 @@ function updateSyncButtonLabel() {
   if (refs.settingsUpdateBtn) {
     refs.settingsUpdateBtn.disabled = auxInFlight;
     refs.settingsUpdateBtn.textContent = auxInFlight
-      ? '正在更新地图…'
-      : (unread.unreadCount > 0 ? `更新地图（待同步 ${unread.unreadCount} 楼）` : '更新地图（重扫最新剧情）');
+      ? '更新中…'
+      : (unread.unreadCount > 0 ? `更新地图 (+${unread.unreadCount})` : '更新地图');
   }
   if (refs.fabLabel && mapData) {
     const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
@@ -1450,7 +1450,11 @@ function mountMainOverlay() {
   const onViewportResize = () => {
     const vv = window.visualViewport;
     if (vv && refs.fab) {
-      const kbOpen = vv.height < window.innerHeight * 0.72;
+      const ae = document.activeElement;
+      const isTyping = Boolean(
+        ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT' || ae.isContentEditable)
+      );
+      const kbOpen = isTyping && vv.height < window.innerHeight * 0.72;
       refs.fab.classList.toggle('is-kb-hidden', kbOpen);
     }
     if (refs.fab && refs.fab.style.left) {
@@ -1462,6 +1466,15 @@ function mountMainOverlay() {
       refs.fab.style.top = Math.max(8, Math.min(maxT, curTop)) + 'px';
     }
   };
+  const onFocusChange = () => {
+    setTimeout(onViewportResize, 80);
+  };
+  document.addEventListener('focusin', onFocusChange);
+  document.addEventListener('focusout', onFocusChange);
+  domCleanups.push(() => {
+    document.removeEventListener('focusin', onFocusChange);
+    document.removeEventListener('focusout', onFocusChange);
+  });
   window.addEventListener('resize', onViewportResize);
   domCleanups.push(() => window.removeEventListener('resize', onViewportResize));
   if (window.visualViewport) {
@@ -1765,10 +1778,8 @@ function mountSettingsPanel() {
       el('div', { className: 'tw-ext-map-inline-row' }, [auxKeyInput, btnToggleKey])
     ]),
     el('div', { className: 'tw-ext-map-set-col' }, [
-      el('div', { className: 'tw-ext-map-set-row' }, [
-        el('label', { textContent: '副模型选择（无需手填）' }),
-        el('div', { className: 'tw-ext-map-inline-row' }, [btnFetchModels, btnTestAux])
-      ]),
+      el('label', { textContent: '副模型选择（无需手填）' }),
+      el('div', { className: 'tw-ext-map-btn-pair' }, [btnFetchModels, btnTestAux]),
       auxFilterInput,
       auxModelSelect,
       auxStatusText
@@ -1813,7 +1824,7 @@ function mountSettingsPanel() {
     id: 'tw-ext-map-settings-update-btn',
     type: 'button',
     className: 'menu_button',
-    textContent: '更新地图（同步未读楼层）',
+    textContent: '更新地图',
     onClick: () => scanLatestMessageAndSync(true, true)
   });
 
@@ -1825,20 +1836,20 @@ function mountSettingsPanel() {
     el('div', { className: 'tw-ext-map-set-row' }, [
       el('label', { className: 'tw-ext-map-check' }, [chkHideTags, el('span', { textContent: '自动隐藏聊天正文中的地图标签' })])
     ]),
-    el('div', { className: 'tw-ext-map-set-row' }, [
-      el('span', { style: 'font-size:12.5px;font-weight:600;', textContent: '地图驱动方式：' }),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '地图驱动方式' }),
       modeSelect
     ]),
     mainModeBox,
     auxModeBox,
-    el('div', { className: 'tw-ext-map-set-row' }, [
-      el('span', { style: 'font-size:12.5px;', textContent: '新聊天默认地图：' }),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '新聊天默认地图' }),
       starterSelect
     ]),
     el('div', { className: 'tw-ext-map-set-actions' }, [
-      el('button', { type: 'button', className: 'menu_button', textContent: '打开 2D 地图面板', onClick: openDrawer }),
+      el('button', { type: 'button', className: 'menu_button', textContent: '打开 2D 地图', onClick: openDrawer }),
       settingsUpdateBtn,
-      el('button', { id: 'tw-ext-map-settings-reset-cursor', type: 'button', className: 'menu_button', textContent: '重置楼层游标', onClick: resetFloorCursorForChat })
+      el('button', { id: 'tw-ext-map-settings-reset-cursor', type: 'button', className: 'menu_button', textContent: '重置游标', onClick: resetFloorCursorForChat })
     ]),
     el('p', {
       className: 'tw-ext-map-set-hint',
