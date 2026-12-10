@@ -1,5 +1,6 @@
 // 由 sync-extension.mjs 从 d:\G写卡\map-core.js 自动同步生成，请勿手工分叉修改
-const __twMapCoreScope = {};
+import { MapAssets } from './map-assets.mjs';
+const __twMapCoreScope = { MapAssets };
 (function (self) {
 /**
  * 2D 角色卡地图生成与渲染核心 (MapCore)
@@ -7,14 +8,42 @@ const __twMapCoreScope = {};
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(root);
   } else {
-    root.MapCore = factory();
+    root.MapCore = factory(root);
   }
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (hostRoot) {
   'use strict';
 
   var SCHEMA_VERSION = 1;
+  var _cachedAssets = null;
+
+  function getAssets() {
+    if (_cachedAssets) return _cachedAssets;
+    if (hostRoot && hostRoot.MapAssets) {
+      _cachedAssets = hostRoot.MapAssets;
+      return _cachedAssets;
+    }
+    if (typeof self !== 'undefined' && self && self.MapAssets) {
+      _cachedAssets = self.MapAssets;
+      return _cachedAssets;
+    }
+    if (typeof window !== 'undefined' && window && window.MapAssets) {
+      _cachedAssets = window.MapAssets;
+      return _cachedAssets;
+    }
+    if (typeof globalThis !== 'undefined' && globalThis && globalThis.MapAssets) {
+      _cachedAssets = globalThis.MapAssets;
+      return _cachedAssets;
+    }
+    if (typeof require === 'function') {
+      try {
+        _cachedAssets = require('./map-assets.js');
+        return _cachedAssets;
+      } catch (e) { /* MapAssets 可选加载 */ }
+    }
+    return null;
+  }
 
   // 地形视觉与文字配置（不依赖纯颜色表意，附带明确中文名与矢量符号）
   var TERRAINS = {
@@ -410,7 +439,7 @@ const __twMapCoreScope = {};
     return pairs;
   }
 
-  // 11 套差异化 2D 建筑俯视场景蓝图定义
+  // 11 套基础 2D 建筑俯视场景蓝图（与 MapAssets 49+ 套模块化蓝图自动融合）
   var SCENE_BLUEPRINTS = {
     campus:         { label: '校园 / 大学城' },
     residential:    { label: '住宅街区 / 公寓' },
@@ -424,6 +453,30 @@ const __twMapCoreScope = {};
     wild_danger:    { label: '野外险境（森/雪/海）' },
     indoor_room:    { label: '室内场所（旅店/房间）' }
   };
+
+  function getBlueprintInfo(bpId) {
+    if (!bpId) return null;
+    if (SCENE_BLUEPRINTS[bpId]) return SCENE_BLUEPRINTS[bpId];
+    var assets = getAssets();
+    if (assets && Array.isArray(assets.BLUEPRINT_CATALOG)) {
+      for (var i = 0; i < assets.BLUEPRINT_CATALOG.length; i++) {
+        if (assets.BLUEPRINT_CATALOG[i].id === bpId) {
+          return { label: assets.BLUEPRINT_CATALOG[i].label };
+        }
+      }
+    }
+    return null;
+  }
+
+  function hasModularBlueprint(bpId) {
+    if (!bpId) return false;
+    var assets = getAssets();
+    if (!assets || !Array.isArray(assets.BLUEPRINT_CATALOG)) return false;
+    for (var i = 0; i < assets.BLUEPRINT_CATALOG.length; i++) {
+      if (assets.BLUEPRINT_CATALOG[i].id === bpId) return true;
+    }
+    return false;
+  }
 
   function matchBlueprintText(text) {
     if (!text) return null;
@@ -514,13 +567,44 @@ const __twMapCoreScope = {};
     return doors;
   }
 
-  // 为单个地点生成建筑俯视 2D 平面场景 (MapScene，支持 11 套差异化蓝图与 path/curve/material)
+  // 为单个地点生成建筑俯视 2D 平面场景 (MapScene，融合基础 11 套 + MapAssets 49 套模块化蓝图与氛围叠层)
   function generateSceneForLocation(location, mapData, seedSuffix, forcedBlueprintId) {
     var themeKey = (mapData && mapData.meta && mapData.meta.theme) || 'fantasy';
     var theme = THEMES[themeKey] || THEMES.fantasy;
-    var bpId = (forcedBlueprintId && SCENE_BLUEPRINTS[forcedBlueprintId])
-      ? forcedBlueprintId
-      : detectSceneBlueprint(location);
+    var assets = getAssets();
+    var legacyBp = detectSceneBlueprint(location);
+    var bpId = null;
+    var modularOverlays = [];
+    var useModular = false;
+
+    if (forcedBlueprintId === 'indoor_room') {
+      bpId = 'indoor_room';
+    } else if (forcedBlueprintId && hasModularBlueprint(forcedBlueprintId)) {
+      bpId = forcedBlueprintId;
+      useModular = true;
+      if (assets && typeof assets.detectAtmosphereOverlays === 'function') {
+        modularOverlays = assets.detectAtmosphereOverlays(((location && location.name) || '') + ' ' + ((location && location.brief) || ''));
+      }
+    } else if (forcedBlueprintId && SCENE_BLUEPRINTS[forcedBlueprintId]) {
+      bpId = forcedBlueprintId;
+    } else if (assets && typeof assets.matchBlueprintPrecision === 'function') {
+      var precision = assets.matchBlueprintPrecision(location, forcedBlueprintId || '');
+      modularOverlays = precision.overlays || [];
+      var isMacroDistrict = location && location.scale === 'district' && legacyBp !== 'indoor_room';
+      if (precision.blueprintId && (
+        precision.score >= 75 ||
+        (!isMacroDistrict && precision.score >= 40) ||
+        (legacyBp === 'indoor_room' && precision.score >= 14)
+      )) {
+        bpId = precision.blueprintId;
+        useModular = true;
+      } else {
+        bpId = legacyBp;
+      }
+    } else {
+      bpId = legacyBp;
+    }
+
     var baseSeed = ((mapData && mapData.meta && mapData.meta.seed) || 'seed') + ':' + location.key + ':' + bpId + ':' + (seedSuffix || '0');
     var rng = createRng(baseSeed);
 
@@ -539,7 +623,69 @@ const __twMapCoreScope = {};
     var mood = 'daylight';
     var actorSpawn = [400, 265];
 
-    if (bpId === 'campus') {
+    if (useModular && assets && typeof assets.buildModularScene === 'function') {
+      var mod = assets.buildModularScene(location, bpId, modularOverlays);
+      if (mod) {
+        isIndoor = !!mod.indoor;
+        mood = mod.mood || 'warm';
+        var zList = mod.zones || [];
+        for (var zi = 0; zi < zList.length; zi++) {
+          var zn = zList[zi];
+          elements.push({
+            id: zn.id || nextId('zone'),
+            category: (zn.material === 'ocean' || zn.material === 'water') ? 'water' : 'terrain',
+            shape: zn.shape || 'rect',
+            material: zn.material || 'wood',
+            locked: true,
+            geometry: zn.geometry,
+            label: ''
+          });
+        }
+        if (mod.indoor && mod.room) {
+          var rm = mod.room;
+          var doorL = Math.round(rm.x + rm.w / 2 - 54);
+          var doorR = Math.round(rm.x + rm.w / 2 + 54);
+          pushEl({
+            prefix: 'wall',
+            category: 'wall',
+            shape: 'path',
+            closed: false,
+            strokeWidth: 10,
+            locked: true,
+            geometry: {
+              points: [
+                [doorL, rm.y + rm.h],
+                [rm.x, rm.y + rm.h],
+                [rm.x, rm.y],
+                [rm.x + rm.w, rm.y],
+                [rm.x + rm.w, rm.y + rm.h],
+                [doorR, rm.y + rm.h]
+              ]
+            },
+            label: ''
+          });
+          pushEl({
+            prefix: 'ds',
+            category: 'decoration',
+            shape: 'rect',
+            detail: 'door-swing',
+            geometry: { x: doorL + 4, y: rm.y + rm.h - 28, w: 28, h: 28 },
+            label: ''
+          });
+        }
+        var mEls = mod.elements || [];
+        for (var mi = 0; mi < mEls.length; mi++) {
+          elements.push(mEls[mi]);
+        }
+        actorSpawn = isIndoor ? [400, 386] : [400, 412];
+      } else {
+        useModular = false;
+      }
+    }
+
+    if (useModular) {
+      // 已由模块化蓝图引擎装配完成，直接进入下方统一出入口布置
+    } else if (bpId === 'campus') {
       // 大学城 / 校园：绿茵草地 + 林荫主轴与斑马线 + 椭圆红白跑道操场 + U形教学主楼(现代天窗) + 图书馆 + 礼堂 + 多层受光树冠 + 路灯
       pushEl({ prefix: 'ground', category: 'terrain', shape: 'rect', material: 'grass', locked: true, geometry: { x: 28, y: 38, w: 744, h: 444 }, label: '' });
       pushEl({ prefix: 'plaza_bg', category: 'terrain', shape: 'rect', material: 'stone', locked: true, geometry: { x: 280, y: 228, w: 185, h: 98 }, label: '' });
@@ -1063,25 +1209,30 @@ const __twMapCoreScope = {};
     return mapData;
   }
 
-  // 派生同步地区到访状态：只要地区内含已到访地点或玩家正在其中，该地区即为已到访
+  // 派生同步多层级到访状态（建筑 -> 片区 -> 地区 逐级向上点亮）
   function syncHierarchyVisited(mapData) {
     if (!mapData || !mapData.atlas) return;
     var locs = mapData.atlas.locations || [];
     var playerLocKey = getPlayerLocationKey(mapData);
-    var visitedRegions = {};
+    var byKey = {};
+    for (var k = 0; k < locs.length; k++) {
+      byKey[locs[k].key] = locs[k];
+    }
 
     for (var i = 0; i < locs.length; i++) {
       var loc = locs[i];
       if (loc.key === playerLocKey) {
         loc.status = 'visited';
       }
-      if (loc.scale !== 'region' && loc.scale !== 'world' && loc.status === 'visited' && loc.parent) {
-        visitedRegions[loc.parent] = true;
-      }
-    }
-    for (var j = 0; j < locs.length; j++) {
-      if (locs[j].scale === 'region' && visitedRegions[locs[j].key]) {
-        locs[j].status = 'visited';
+      if (loc.status === 'visited') {
+        var curParentKey = loc.parent;
+        var guard = 0;
+        while (curParentKey && byKey[curParentKey] && guard < 6) {
+          var pNode = byKey[curParentKey];
+          if (pNode.scale !== 'world') pNode.status = 'visited';
+          curParentKey = pNode.parent;
+          guard++;
+        }
       }
     }
   }
@@ -1112,6 +1263,211 @@ const __twMapCoreScope = {};
     return locs.filter(function (l) {
       return l.scale !== 'world' && l.scale !== 'region' && l.parent === regionKey;
     });
+  }
+
+  // 获取某片区（地区图下的地点）内部的全部具体建筑节点（用于第 3 层「建筑图」）
+  function getBuildingsInDistrict(mapData, districtKey) {
+    if (!districtKey) return [];
+    var locs = (mapData && mapData.atlas && mapData.atlas.locations) || [];
+    return locs.filter(function (l) {
+      return l.scale !== 'world' && l.scale !== 'region' && l.parent === districtKey;
+    });
+  }
+
+  // 解析任意节点在四层体系中的归属：{ regionKey, districtKey, buildingKey }
+  function resolveHierarchyForKey(mapData, locationKey) {
+    var regs = getRegions(mapData);
+    var fallbackReg = (regs[0] && regs[0].key) || '';
+    var loc = findLocation(mapData, locationKey);
+    if (!loc || loc.scale === 'world') {
+      var d0 = getLocationsInRegion(mapData, fallbackReg)[0];
+      var b0 = d0 ? getBuildingsInDistrict(mapData, d0.key)[0] : null;
+      return {
+        regionKey: fallbackReg,
+        districtKey: d0 ? d0.key : '',
+        buildingKey: b0 ? b0.key : (d0 ? d0.key : '')
+      };
+    }
+    if (loc.scale === 'region') {
+      var d1 = getLocationsInRegion(mapData, loc.key)[0];
+      var b1 = d1 ? getBuildingsInDistrict(mapData, d1.key)[0] : null;
+      return {
+        regionKey: loc.key,
+        districtKey: d1 ? d1.key : '',
+        buildingKey: b1 ? b1.key : (d1 ? d1.key : '')
+      };
+    }
+    var parent = findLocation(mapData, loc.parent);
+    if (parent && parent.scale === 'region') {
+      // 该节点位于第 2 层（片区/地标）
+      var subB = getBuildingsInDistrict(mapData, loc.key)[0];
+      return {
+        regionKey: parent.key,
+        districtKey: loc.key,
+        buildingKey: subB ? subB.key : loc.key
+      };
+    }
+    if (parent && parent.scale !== 'world') {
+      // 该节点位于第 3 层（具体建筑，其父级为片区，祖父级为地区）
+      var grand = findLocation(mapData, parent.parent);
+      return {
+        regionKey: (grand && grand.scale === 'region') ? grand.key : fallbackReg,
+        districtKey: parent.key,
+        buildingKey: loc.key
+      };
+    }
+    return { regionKey: fallbackReg, districtKey: loc.key, buildingKey: loc.key };
+  }
+
+  // 蓝图对应的默认片区建筑群模板（懒生成，保证旧地图无缝升级为四层结构）
+  var DISTRICT_BUILDING_TEMPLATES = {
+    campus: [
+      { name: '主教学楼', roof: 'modern-roof', mat: 'concrete', w: 176, h: 92, pos: [265, 220], brief: '教学课堂与走廊主楼，日常活动最集中的场所。' },
+      { name: '校园图书馆', roof: 'modern-roof', mat: 'glass', w: 148, h: 86, pos: [710, 210], brief: '藏书与资料查询馆，高窗采光明亮安静。' },
+      { name: '社团与体育馆', roof: 'modern-roof', mat: 'concrete', w: 162, h: 90, pos: [285, 445], brief: '社团活动室、更衣间与室内球馆所在楼。' },
+      { name: '校门电车站', roof: 'pitched-roof', mat: 'terracotta', w: 140, h: 74, pos: [720, 445], brief: '通往市区各片区的通勤电车站与校门广场。' }
+    ],
+    residential: [
+      { name: '浅草坂公寓楼', roof: 'modern-roof', mat: 'concrete', w: 170, h: 92, pos: [265, 215], brief: '整洁的阶梯式居民公寓楼，主角住所 202 室所在。' },
+      { name: '街角24H便利店', roof: 'pitched-roof', mat: 'terracotta', w: 146, h: 80, pos: [715, 215], brief: '灯火通明的社区便利店与日常补给点。' },
+      { name: '社区坡道公园', roof: 'pitched-roof', mat: 'stone', w: 152, h: 82, pos: [280, 445], brief: '栽满樱树与长椅的安静街心小公园。' },
+      { name: '住宅区巴士站', roof: 'modern-roof', mat: 'glass', w: 142, h: 74, pos: [715, 445], brief: '连接大学城与车站商圈的通勤站台。' }
+    ],
+    canal: [
+      { name: '老街商店街', roof: 'pitched-roof', mat: 'terracotta', w: 170, h: 88, pos: [265, 215], brief: '烟火气浓郁的下町老商铺与木造骑楼街。' },
+      { name: '旧河港仓库', roof: 'modern-roof', mat: 'metal', w: 158, h: 88, pos: [715, 215], brief: '沿河砖混旧仓库，夜间少有人迹。' },
+      { name: '运河拱桥茶屋', roof: 'pitched-roof', mat: 'wood', w: 152, h: 82, pos: [285, 445], brief: '临水石板路旁的老字号茶馆与望河台。' },
+      { name: '水岸电车停靠站', roof: 'modern-roof', mat: 'concrete', w: 144, h: 74, pos: [710, 445], brief: '跨河铁桥旁的复古有轨电车站。' }
+    ],
+    station: [
+      { name: '中央车站大厅', roof: 'modern-roof', mat: 'glass', w: 184, h: 94, pos: [275, 215], brief: '城际新干线与市内轨道交汇的枢纽站厅。' },
+      { name: '站前百货商厦', roof: 'modern-roof', mat: 'concrete', w: 162, h: 90, pos: [715, 215], brief: '多层商业综合体、咖啡厅与观景露台。' },
+      { name: '地下商业步行街', roof: 'modern-roof', mat: 'stone', w: 160, h: 82, pos: [495, 450], brief: '贯穿站前广场地下的霓虹餐饮与药妆长廊。' }
+    ],
+    harbor: [
+      { name: '客运码头候船楼', roof: 'modern-roof', mat: 'glass', w: 172, h: 88, pos: [270, 215], brief: '开往外海离岛的渡轮检票与海景候船厅。' },
+      { name: '港区集装箱货场', roof: 'modern-roof', mat: 'metal', w: 168, h: 90, pos: [715, 215], brief: '龙门吊林立的物流堆场与临海库房。' },
+      { name: '防波堤观测灯塔', roof: 'modern-roof', mat: 'concrete', w: 146, h: 80, pos: [500, 450], brief: '伸向海域的白色防波堤尽头灯塔与巡防哨。' }
+    ],
+    hq: [
+      { name: '魔力监测主大厅', roof: 'modern-roof', mat: 'glass', w: 184, h: 94, pos: [270, 215], brief: '统筹全国魔力异常预警与实时星图调度中枢。' },
+      { name: '特勤作战指挥部', roof: 'modern-roof', mat: 'concrete', w: 168, h: 90, pos: [715, 215], brief: '高层会议室、四大科室办公区与任务简报厅。' },
+      { name: '武装整备与医务栋', roof: 'modern-roof', mat: 'metal', w: 164, h: 84, pos: [495, 450], brief: '高速特勤载具机库、装备检修室与恢复病房。' }
+    ],
+    shrine: [
+      { name: '古社本殿主祠', roof: 'shrine-roof', mat: 'terracotta', w: 174, h: 92, pos: [275, 215], brief: '朱红檐柱与古杉环抱的千年神社正殿。' },
+      { name: '石板古街茶寮', roof: 'pitched-roof', mat: 'wood', w: 154, h: 84, pos: [715, 215], brief: '古都传统木构庭院与点心茶屋。' },
+      { name: '社林鸟居参道', roof: 'shrine-roof', mat: 'stone', w: 158, h: 80, pos: [495, 450], brief: '通往西侧山林险境边缘的静谧石阶入口。' }
+    ],
+    observatory: [
+      { name: '高岭魔力观测主楼', roof: 'modern-roof', mat: 'glass', w: 176, h: 92, pos: [270, 215], brief: '穹顶雷达与极寒防线监测核心建筑。' },
+      { name: '重工能源调度站', roof: 'modern-roof', mat: 'metal', w: 164, h: 88, pos: [715, 215], brief: '维持北方重镇供暖与结界供能的重工设施。' },
+      { name: '雪原防灾前哨所', roof: 'modern-roof', mat: 'concrete', w: 154, h: 80, pos: [495, 450], brief: '面向北方雪山险境的驻勤警戒哨楼。' }
+    ],
+    onsen: [
+      { name: '露天温泉本馆', roof: 'pitched-roof', mat: 'wood', w: 174, h: 90, pos: [270, 215], brief: '雾气氤氲的天然雪景露天汤池与木廊。' },
+      { name: '松风旅馆客房栋', roof: 'pitched-roof', mat: 'terracotta', w: 160, h: 86, pos: [715, 215], brief: '榻榻米和室客房与宴会大厅。' },
+      { name: '山谷汤街小铺', roof: 'pitched-roof', mat: 'stone', w: 150, h: 78, pos: [495, 450], brief: '挂满暖色灯笼的温泉馒头与特产街。' }
+    ],
+    wilderness: [
+      { name: '前沿防灾营地', roof: 'pitched-roof', mat: 'concrete', w: 162, h: 84, pos: [270, 220], brief: '进入无人险境前的最后补给与通讯营站。' },
+      { name: '深处观测哨点', roof: 'modern-roof', mat: 'metal', w: 156, h: 82, pos: [715, 220], brief: '布设魔力传感器的高地临时观测点。' },
+      { name: '异变腹地遗迹', roof: 'shrine-roof', mat: 'stone', w: 166, h: 86, pos: [495, 450], brief: '魔力沉积异常浓厚的古老危险腹地。' }
+    ],
+    indoor_room: [
+      { name: '核心主建筑', roof: 'pitched-roof', mat: 'wood', w: 170, h: 88, pos: [280, 225], brief: '该片区最主要的核心室内场所。' },
+      { name: '邻街商铺与厅堂', roof: 'modern-roof', mat: 'concrete', w: 158, h: 84, pos: [710, 225], brief: '相邻的日常交流与补给建筑。' },
+      { name: '街口广场出入口', roof: 'modern-roof', mat: 'stone', w: 152, h: 78, pos: [495, 450], brief: '连通周边街区的主要道路出入口。' }
+    ]
+  };
+
+  function ensureBuildingsForDistrict(mapData, districtKey) {
+    if (!mapData || !mapData.atlas || !districtKey) return [];
+    var existing = getBuildingsInDistrict(mapData, districtKey);
+    if (existing.length > 0) return existing;
+
+    var district = findLocation(mapData, districtKey);
+    if (!district || district.scale === 'world' || district.scale === 'region') return [];
+
+    // 若本身已是挂在某个片区下的建筑节点，直接返回其所属片区的建筑群
+    var parent = findLocation(mapData, district.parent);
+    if (parent && parent.scale !== 'region' && parent.scale !== 'world') {
+      return getBuildingsInDistrict(mapData, parent.key);
+    }
+
+    var assets = getAssets();
+    var presetKey = (assets && typeof assets.detectDistrictPreset === 'function')
+      ? assets.detectDistrictPreset(district)
+      : null;
+    var bp = detectSceneBlueprint(district);
+    var templates = (presetKey && assets.DISTRICT_PRESETS && assets.DISTRICT_PRESETS[presetKey] && assets.DISTRICT_PRESETS[presetKey].buildings)
+      ? assets.DISTRICT_PRESETS[presetKey].buildings
+      : (DISTRICT_BUILDING_TEMPLATES[bp] || DISTRICT_BUILDING_TEMPLATES.indoor_room);
+    var created = [];
+
+    for (var i = 0; i < templates.length; i++) {
+      var tpl = templates[i];
+      var bKey = district.key + '_bld_' + (i + 1);
+      var bName = tpl.name;
+      // 特殊贴合用户设定的名称（例如主角住所公寓202、特定通用片区主建筑）
+      if (!presetKey && bp === 'indoor_room' && i === 0) {
+        bName = district.name + ' · 主楼';
+      } else if (!presetKey && bp === 'residential' && i === 0 && /公寓\s*202/.test(district.name + ' ' + (district.brief || ''))) {
+        bName = '浅草坂公寓（202室）';
+      }
+
+      var bNode = {
+        key: bKey,
+        name: bName,
+        scale: 'building',
+        status: (i === 0 && district.status === 'visited') ? 'visited' : (district.status || 'mentioned'),
+        parent: district.key,
+        sceneKey: 'scene_' + bKey,
+        brief: tpl.brief,
+        position: [tpl.pos[0], tpl.pos[1]],
+        terrain: district.terrain || 'urban',
+        roofStyle: tpl.roof,
+        roofMaterial: tpl.mat,
+        footprint: [tpl.w, tpl.h]
+      };
+      mapData.atlas.locations.push(bNode);
+      created.push(bNode);
+    }
+
+    // 建筑群之间建立清晰步行通道
+    mapData.atlas.links = mapData.atlas.links || [];
+    for (var li = 0; li < created.length - 1; li++) {
+      mapData.atlas.links.push({
+        id: 'blink_' + hashSeed(created[li].key + ':' + created[li + 1].key).toString(36),
+        from: created[li].key,
+        to: created[li + 1].key,
+        kind: 'path',
+        label: '街区步道',
+        bidirectional: true,
+        scope: 'building'
+      });
+    }
+    if (created.length >= 4) {
+      mapData.atlas.links.push({
+        id: 'blink_' + hashSeed(created[0].key + ':' + created[2].key).toString(36),
+        from: created[0].key,
+        to: created[2].key,
+        kind: 'path',
+        label: '连廊小径',
+        bidirectional: true,
+        scope: 'building'
+      });
+    }
+
+    // 为每栋新建筑生成独立的第 4 层室内 2D 平面图
+    mapData.scenes = mapData.scenes || {};
+    for (var s = 0; s < created.length; s++) {
+      var sc = generateSceneForLocation(created[s], mapData, 'bld');
+      mapData.scenes[sc.key] = sc;
+      created[s].sceneKey = sc.key;
+    }
+
+    return created;
   }
 
   // 校验外部导入的 JSON 数据包，拒绝脏数据或缺失核心字段的输入
@@ -1241,8 +1597,8 @@ const __twMapCoreScope = {};
     var regMap = {};
     for (var i = 0; i < regions.length; i++) regMap[regions[i].key] = regions[i];
 
-    var playerLoc = findLocation(mapData, getPlayerLocationKey(mapData));
-    var playerRegionKey = playerLoc ? playerLoc.parent : '';
+    var playerHier = resolveHierarchyForKey(mapData, getPlayerLocationKey(mapData));
+    var playerRegionKey = playerHier.regionKey || '';
     var fogEnabled = !!state.playerMode && !!state.fogOfWar;
 
     var svg = [];
@@ -1339,12 +1695,14 @@ const __twMapCoreScope = {};
     for (var a = 0; a < allLocs.length; a++) allLocsMap[allLocs[a].key] = allLocs[a];
 
     var playerKey = getPlayerLocationKey(mapData);
+    var playerHier = resolveHierarchyForKey(mapData, playerKey);
+    var playerDistrictKey = playerHier.districtKey || playerKey;
     var fogEnabled = !!state.playerMode && !!state.fogOfWar;
 
-    // 计算玩家当前可一步直达的相邻地点（用于试玩模式高亮）
+    // 计算玩家当前可一步直达的相邻片区（用于试玩模式高亮，支持玩家位于第 3 层建筑内）
     var reachableMap = {};
-    if (playerKey) {
-      var nbs = getConnectedNeighbors(mapData, playerKey);
+    if (playerDistrictKey) {
+      var nbs = getConnectedNeighbors(mapData, playerDistrictKey);
       for (var n = 0; n < nbs.length; n++) reachableMap[nbs[n].target.key] = nbs[n].link;
     }
 
@@ -1367,7 +1725,7 @@ const __twMapCoreScope = {};
         var x2 = inTo.position[0], y2 = inTo.position[1];
         var mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
         var kindInfo = LINK_KINDS[lk.kind] || LINK_KINDS.road;
-        var isHighlighted = (playerKey === inFrom.key && reachableMap[inTo.key]) || (playerKey === inTo.key && reachableMap[inFrom.key]);
+        var isHighlighted = (playerDistrictKey === inFrom.key && reachableMap[inTo.key]) || (playerDistrictKey === inTo.key && reachableMap[inFrom.key]);
         var knownEdge = !fogEnabled || inFrom.status === 'visited' || inTo.status === 'visited';
 
         svg.push('<g class="map-link-group" data-link-id="' + escapeXml(lk.id) + '">');
@@ -1396,7 +1754,9 @@ const __twMapCoreScope = {};
         var localLoc = inFrom || inTo;
         var remoteLoc = inFrom ? allLocsMap[lk.to] : allLocsMap[lk.from];
         var remoteReg = allLocsMap[remoteLoc.parent];
-        crossExits.push({ local: localLoc, remote: remoteLoc, remoteRegion: remoteReg, link: lk });
+        if (remoteReg && remoteReg.scale === 'region' && remoteReg.key !== region.key) {
+          crossExits.push({ local: localLoc, remote: remoteLoc, remoteRegion: remoteReg, link: lk });
+        }
       }
     }
 
@@ -1417,13 +1777,15 @@ const __twMapCoreScope = {};
       svg.push('</g>');
     }
 
-    // 统计每个地点上的角色
+    // 统计每个片区上的角色（位于某片区建筑内的角色自动汇总显示在该片区节点上）
     var actorsByLoc = {};
     var actors = (mapData.atlas && mapData.atlas.actors) || [];
     for (var ac = 0; ac < actors.length; ac++) {
       var actor = actors[ac];
-      if (!actorsByLoc[actor.locationKey]) actorsByLoc[actor.locationKey] = [];
-      actorsByLoc[actor.locationKey].push(actor);
+      var aHier = resolveHierarchyForKey(mapData, actor.locationKey);
+      var bucketKey = aHier.districtKey || actor.locationKey;
+      if (!actorsByLoc[bucketKey]) actorsByLoc[bucketKey] = [];
+      actorsByLoc[bucketKey].push(actor);
     }
 
     // 绘制地点节点
@@ -1433,7 +1795,7 @@ const __twMapCoreScope = {};
       var terInfo = TERRAINS[loc.terrain] || rTerrain;
       var scInfo = LOCATION_SCALES[loc.scale] || LOCATION_SCALES.building;
       var isSel = state.selectedKey === loc.key;
-      var isPlayerHere = playerKey === loc.key;
+      var isPlayerHere = playerDistrictKey === loc.key;
       var isReachable = !!reachableMap[loc.key];
       var isObscured = fogEnabled && loc.status !== 'visited' && !isReachable;
 
@@ -1519,6 +1881,10 @@ const __twMapCoreScope = {};
     d.push('<pattern id="mat-carpet" width="14" height="14" patternUnits="userSpaceOnUse"><rect width="14" height="14" fill="#B8A296"/><path d="M0 7H14M7 0V14" stroke="#A68F82" stroke-width="0.5" opacity="0.45"/></pattern>');
     d.push('<pattern id="mat-track" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#C6D4B0"/></pattern>');
     d.push('<pattern id="mat-rail" width="16" height="24" patternUnits="userSpaceOnUse"><rect width="16" height="24" fill="#C9C5BB"/><rect x="6" y="2" width="4" height="20" fill="#8E8477" opacity="0.75"/></pattern>');
+    var extraAssets = getAssets();
+    if (extraAssets && typeof extraAssets.getExtraDefs === 'function') {
+      d.push(extraAssets.getExtraDefs());
+    }
     d.push('</defs>');
 
     // 素雅微缩建筑底纸（不铺工程方格，视觉全留给建筑、河流与家具）
@@ -1548,6 +1914,177 @@ const __twMapCoreScope = {};
       d.push('</g>');
     }
     return d.join('');
+  }
+
+  // 第 3 层：片区「建筑图」2D 俯视街区建筑群渲染（带屋顶阴影、街道步道、绿植、人物棋子与跨片区出口）
+  function renderBuildingSvg(mapData, districtKey, opts) {
+    opts = opts || {};
+    var selectedKey = opts.selectedKey || '';
+    var fogOfWar = opts.fogOfWar !== false;
+    var mode = opts.mode || 'play';
+    var vb = opts.viewBox || [0, 0, 1000, 620];
+
+    var district = findLocation(mapData, districtKey);
+    if (!district) {
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620"><text x="500" y="310" text-anchor="middle" fill="#666">未选择片区</text></svg>';
+    }
+    var reg = findLocation(mapData, district.parent);
+    var buildings = ensureBuildingsForDistrict(mapData, district.key);
+    var bMap = {};
+    for (var bi = 0; bi < buildings.length; bi++) bMap[buildings[bi].key] = buildings[bi];
+
+    var playerLocKey = getPlayerLocationKey(mapData);
+    var actors = (mapData.atlas && mapData.atlas.actors) || [];
+    var links = (mapData.atlas && mapData.atlas.links) || [];
+    var bLinks = links.filter(function (lk) { return bMap[lk.from] && bMap[lk.to]; });
+
+    // 与本片区相连的相邻片区（渲染在画布边缘，双击可跨片区切换）
+    var neighborDistricts = [];
+    for (var nl = 0; nl < links.length; nl++) {
+      var lkD = links[nl];
+      if (lkD.from === district.key || lkD.to === district.key) {
+        var otherKey = lkD.from === district.key ? lkD.to : lkD.from;
+        var otherLoc = findLocation(mapData, otherKey);
+        if (otherLoc && otherLoc.scale !== 'region' && otherLoc.scale !== 'world' && !bMap[otherLoc.key]) {
+          neighborDistricts.push({ target: otherLoc, label: lkD.label || '邻近片区' });
+        }
+      }
+    }
+
+    var svg = [];
+    svg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.join(' ') + '" role="img" aria-label="' + escapeXml(district.name) + ' 建筑群俯视图">');
+    svg.push(renderSceneDefsAndBackdrop(vb, 1000, '', 'warm'));
+
+    // 1. 街区底盘与道路网格（按街区地貌渲染差异化海岸/河川/暗街/拱廊/高架/校园底图）
+    var bpType = detectSceneBlueprint(district);
+    var distAssets = getAssets();
+    var presetGround = (distAssets && typeof distAssets.detectDistrictPreset === 'function')
+      ? distAssets.detectDistrictPreset(district)
+      : null;
+    var bespokeBackdrop = (distAssets && typeof distAssets.renderDistrictTerrainBackdrop === 'function')
+      ? distAssets.renderDistrictTerrainBackdrop(presetGround || bpType)
+      : null;
+
+    if (bespokeBackdrop) {
+      svg.push(bespokeBackdrop);
+    } else {
+      var blockGround = bpType === 'wilderness' ? 'url(#mat-forest)' : (bpType === 'campus' || bpType === 'onsen' || bpType === 'shrine' ? 'url(#mat-grass)' : 'url(#mat-stone)');
+      svg.push('<g aria-hidden="true">');
+      svg.push('<rect x="52" y="56" width="896" height="508" rx="18" fill="' + blockGround + '" opacity="0.52" stroke="#C5BBA8" stroke-width="2"/>');
+      // 主干十字街区大道（柔和低饱和浅灰石板/沥青）
+      svg.push('<rect x="52" y="302" width="896" height="54" fill="url(#mat-asphalt)" opacity="0.72"/>');
+      svg.push('<line x1="68" y1="329" x2="932" y2="329" stroke="#F4EFE4" stroke-width="1.6" stroke-dasharray="14,12" opacity="0.65"/>');
+      svg.push('<rect x="472" y="56" width="52" height="508" fill="url(#mat-asphalt)" opacity="0.64"/>');
+      svg.push('<line x1="498" y1="70" x2="498" y2="550" stroke="#F4EFE4" stroke-width="1.5" stroke-dasharray="14,12" opacity="0.58"/>');
+
+      // 街区角落绿植树冠（营造立体街区氛围）
+      var treeSpots = [[104, 106, 20], [134, 96, 15], [892, 108, 21], [860, 96, 15], [106, 514, 19], [896, 514, 20], [434, 102, 16], [562, 516, 16]];
+      for (var ti = 0; ti < treeSpots.length; ti++) {
+        var ts = treeSpots[ti];
+        svg.push('<circle cx="' + (ts[0] + 3) + '" cy="' + (ts[1] + 4) + '" r="' + ts[2] + '" fill="#1E232A" opacity="0.1"/>');
+        svg.push('<circle cx="' + ts[0] + '" cy="' + ts[1] + '" r="' + ts[2] + '" fill="#93AB82" stroke="#6F8560" stroke-width="1"/>');
+        svg.push('<circle cx="' + (ts[0] - ts[2] * 0.25).toFixed(1) + '" cy="' + (ts[1] - ts[2] * 0.25).toFixed(1) + '" r="' + (ts[2] * 0.48).toFixed(1) + '" fill="#B4C9A4" opacity="0.72"/>');
+      }
+      svg.push('</g>');
+    }
+
+    // 2. 建筑间步道连线
+    svg.push('<g class="layer-building-links">');
+    for (var li = 0; li < bLinks.length; li++) {
+      var lk = bLinks[li];
+      var a = bMap[lk.from], b = bMap[lk.to];
+      var mx = (a.position[0] + b.position[0]) / 2;
+      var my = (a.position[1] + b.position[1]) / 2;
+      svg.push('<line x1="' + a.position[0] + '" y1="' + a.position[1] + '" x2="' + b.position[0] + '" y2="' + b.position[1] + '" stroke="#7E7363" stroke-width="3.2" stroke-dasharray="7,6" stroke-linecap="round" opacity="0.72"/>');
+      if (lk.label) {
+        var lw = Math.max(46, lk.label.length * 10.5 + 14);
+        svg.push('<rect x="' + (mx - lw / 2).toFixed(1) + '" y="' + (my - 10).toFixed(1) + '" width="' + lw + '" height="20" rx="10" fill="#FAF7F0" stroke="#C5B9A5" stroke-width="1"/>');
+        svg.push('<text x="' + mx.toFixed(1) + '" y="' + (my + 4).toFixed(1) + '" text-anchor="middle" font-size="10.5" fill="#5A5043">' + escapeXml(lk.label) + '</text>');
+      }
+    }
+    svg.push('</g>');
+
+    // 3. 边缘跨片区快捷出口（双击才跳转）
+    svg.push('<g class="layer-cross-districts">');
+    var edgeSlots = [[140, 540], [860, 540], [860, 78], [140, 78]];
+    for (var nd = 0; nd < Math.min(4, neighborDistricts.length); nd++) {
+      var nItem = neighborDistricts[nd];
+      var ep = edgeSlots[nd];
+      var cTxt = '→ ' + nItem.target.name;
+      var cw = Math.max(88, cTxt.length * 11 + 22);
+      svg.push('<g class="cross-district-exit" data-node-key="' + escapeXml(nItem.target.key) + '" data-cross-district="' + escapeXml(nItem.target.key) + '" style="cursor:pointer;">');
+      svg.push('<rect x="' + (ep[0] - cw / 2).toFixed(1) + '" y="' + (ep[1] - 14).toFixed(1) + '" width="' + cw + '" height="28" rx="14" fill="#FAF7F0" stroke="#2F6680" stroke-width="1.4" filter="url(#soft-shadow)"/>');
+      svg.push('<text x="' + ep[0] + '" y="' + (ep[1] + 4) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1F4C61">' + escapeXml(cTxt) + '</text>');
+      svg.push('</g>');
+    }
+    svg.push('</g>');
+
+    // 4. 每栋建筑俯视矢量方块（带立体阴影、屋顶材质与细节、选中高光与人物棋子）
+    svg.push('<g class="layer-building-nodes">');
+    for (var n = 0; n < buildings.length; n++) {
+      var bld = buildings[n];
+      var bx = bld.position[0], by = bld.position[1];
+      var bw = (bld.footprint && bld.footprint[0]) || 156;
+      var bh = (bld.footprint && bld.footprint[1]) || 84;
+      var rx = bx - bw / 2, ry = by - bh / 2;
+      var roofDetail = bld.roofStyle || (bpType === 'shrine' ? 'shrine-roof' : (bpType === 'canal' || bpType === 'onsen' ? 'pitched-roof' : 'modern-roof'));
+      var roofMat = resolveMaterialFill(bld.roofMaterial || (roofDetail === 'pitched-roof' ? 'terracotta' : 'concrete'), '#D3D4CE');
+
+      var isSelected = bld.key === selectedKey;
+      var isPlayerHere = bld.key === playerLocKey || (playerLocKey === district.key && n === 0);
+      var isVisited = bld.status === 'visited' || isPlayerHere;
+      var dimFog = (mode === 'play' && fogOfWar && !isVisited);
+
+      svg.push('<g class="map-node map-building-node" data-node-key="' + escapeXml(bld.key) + '" data-scale="building" style="cursor:pointer;">');
+
+      // 选中脉冲框
+      if (isSelected) {
+        svg.push('<rect x="' + (rx - 7).toFixed(1) + '" y="' + (ry - 7).toFixed(1) + '" width="' + (bw + 14) + '" height="' + (bh + 14) + '" rx="9" fill="none" stroke="#C84B31" stroke-width="2.6" stroke-dasharray="6,4"/>');
+      }
+
+      // 建筑主体 + 屋顶细节
+      svg.push('<g filter="url(#scene-shadow)" opacity="' + (dimFog ? '0.68' : '1') + '">');
+      svg.push('<rect x="' + rx.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + bw + '" height="' + bh + '" rx="5" fill="' + roofMat + '" stroke="' + (isPlayerHere ? '#C84B31' : '#585147') + '" stroke-width="' + (isPlayerHere ? '2.4' : '1.6') + '"/>');
+      svg.push(renderRectArchitecturalDetail(roofDetail, rx, ry, bw, bh));
+      svg.push('</g>');
+
+      // 底部建筑名称铭牌
+      var tagW = Math.max(96, bld.name.length * 12.2 + 20);
+      var tagY = ry + bh + 7;
+      svg.push('<rect x="' + (bx - tagW / 2).toFixed(1) + '" y="' + tagY.toFixed(1) + '" width="' + tagW + '" height="24" rx="6" fill="#232830" opacity="0.9"/>');
+      svg.push('<text x="' + bx + '" y="' + (tagY + 16).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#FAF7F0">' + escapeXml(bld.name) + '</text>');
+
+      // 右上角状态标签
+      var statusBadge = isPlayerHere ? '当前' : (isVisited ? '已探' : '未探');
+      var badgeBg = isPlayerHere ? '#C84B31' : (isVisited ? '#356B45' : '#7A7367');
+      svg.push('<rect x="' + (rx + bw - 32).toFixed(1) + '" y="' + (ry - 10).toFixed(1) + '" width="36" height="17" rx="8.5" fill="' + badgeBg + '"/>');
+      svg.push('<text x="' + (rx + bw - 14).toFixed(1) + '" y="' + (ry + 2).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">' + statusBadge + '</text>');
+
+      // 站在此建筑的主角与 NPC 棋子
+      var hereActors = actors.filter(function (ac) {
+        if (ac.locationKey === bld.key) return true;
+        if (ac.locationKey === district.key && n === 0) return true;
+        return false;
+      });
+      for (var ha = 0; ha < hereActors.length; ha++) {
+        var ac = hereActors[ha];
+        var isP = ac.actorKey === 'player';
+        var ax = rx + 18 + ha * 28;
+        var ay = ry - 6;
+        svg.push('<g filter="url(#soft-shadow)">');
+        svg.push('<circle cx="' + ax + '" cy="' + ay + '" r="11" fill="' + (isP ? '#C84B31' : '#2F6680') + '" stroke="#FAF7F0" stroke-width="2"/>');
+        svg.push('<text x="' + ax + '" y="' + (ay + 4) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">' + escapeXml((ac.displayName || '人').slice(0, 1)) + '</text>');
+        svg.push('</g>');
+      }
+
+      svg.push('</g>');
+    }
+    svg.push('</g>');
+
+    var titleText = (reg ? reg.name + ' · ' : '') + district.name + ' · 建筑图（双击进入室内）';
+    svg.push(renderSceneHudOverlay(vb, 1000, titleText));
+    svg.push('</svg>');
+    return svg.join('');
   }
 
   function pointsToPolylinePath(pts, closed) {
@@ -1592,6 +2129,11 @@ const __twMapCoreScope = {};
   function resolveMaterialFill(material, fallbackFill) {
     if (material && /^(wood|grass|forest|water|asphalt|stone|tile|marble|concrete|glass|snow|metal|terracotta|sand|carpet|track|rail)$/.test(material)) {
       return 'url(#mat-' + material + ')';
+    }
+    var extraAssets = getAssets();
+    if (extraAssets && typeof extraAssets.resolveExtraMaterial === 'function') {
+      var extraMat = extraAssets.resolveExtraMaterial(material);
+      if (extraMat) return extraMat;
     }
     return fallbackFill;
   }
@@ -1839,6 +2381,12 @@ const __twMapCoreScope = {};
       out.push('<rect x="' + rx + '" y="' + (ry + 5) + '" width="' + rw + '" height="' + (rh - 10) + '" rx="3" fill="#B54935" stroke="#73291C" stroke-width="1.2"/>');
       out.push('<circle cx="' + (rx + 16) + '" cy="' + (ry + rh / 2) + '" r="4.5" fill="#8C3222"/><circle cx="' + (rx + rw - 16) + '" cy="' + (ry + rh / 2) + '" r="4.5" fill="#8C3222"/>');
       out.push('<line x1="' + (rx + 4) + '" y1="' + (ry + 7) + '" x2="' + (rx + rw - 4) + '" y2="' + (ry + 7) + '" stroke="#F0A594" stroke-width="1" opacity="0.6"/>');
+    } else if (detail) {
+      var extraAssets = getAssets();
+      if (extraAssets && typeof extraAssets.renderExtraRectDetail === 'function') {
+        var extraSvg = extraAssets.renderExtraRectDetail(detail, rx, ry, rw, rh);
+        if (extraSvg) return extraSvg;
+      }
     }
     return out.join('');
   }
@@ -1896,6 +2444,12 @@ const __twMapCoreScope = {};
     } else if (detail === 'heli-pad') {
       out.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + (cr * 0.82).toFixed(1) + '" fill="none" stroke="#F0ECE2" stroke-width="2" stroke-dasharray="7,5" opacity="0.82"/>');
       out.push('<path d="M ' + (cx - 11) + ' ' + (cy - 14) + ' V ' + (cy + 14) + ' M ' + (cx + 11) + ' ' + (cy - 14) + ' V ' + (cy + 14) + ' M ' + (cx - 11) + ' ' + cy + ' H ' + (cx + 11) + '" stroke="#F5F2EB" stroke-width="3.2" stroke-linecap="round"/>');
+    } else if (detail) {
+      var extraAssets = getAssets();
+      if (extraAssets && typeof extraAssets.renderExtraCircleDetail === 'function') {
+        var extraCircleSvg = extraAssets.renderExtraCircleDetail(detail, cx, cy, cr);
+        if (extraCircleSvg) return extraCircleSvg;
+      }
     }
     return out.join('');
   }
@@ -1916,7 +2470,8 @@ const __twMapCoreScope = {};
     var defaultVb = scene.viewBox || [0, 0, 800, 520];
     var vb = resolveViewBox(state.viewBox, defaultVb);
     var width = defaultVb[2];
-    var bpLabel = (scene.blueprintId && SCENE_BLUEPRINTS[scene.blueprintId]) ? (' · ' + SCENE_BLUEPRINTS[scene.blueprintId].label) : '';
+    var bpInfo = getBlueprintInfo(scene.blueprintId);
+    var bpLabel = bpInfo ? (' · ' + bpInfo.label) : '';
     var svg = [];
     svg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.map(function (v) { return Number(v).toFixed(1); }).join(' ') + '" role="img" aria-label="' + escapeXml(scene.name) + '">');
     svg.push(renderSceneDefsAndBackdrop(vb, 800, loc.name + bpLabel, scene.mood));
@@ -1978,7 +2533,7 @@ const __twMapCoreScope = {};
         }
       } else if (el.shape === 'circle') {
         var cx = Number(g.x || 400), cy = Number(g.y || 260), cr = Number(g.r || 42);
-        var noBaseCircle = (el.detail === 'tree-canopy' || el.detail === 'tree-cluster' || el.detail === 'rock-facet');
+        var noBaseCircle = /^(tree-canopy|tree-cluster|rock-facet|round-bed|magic-circle|abyss-rift|ferris-wheel|lighthouse-tower|lifeguard-tower|familiar-nest|coin-telescope)$/.test(el.detail || '');
         if (noBaseCircle) {
           svg.push(renderCircleArchitecturalDetail(el.detail, cx, cy, cr));
           if (isSelected) {
@@ -1989,8 +2544,8 @@ const __twMapCoreScope = {};
           if (el.detail) svg.push(renderCircleArchitecturalDetail(el.detail, cx, cy, cr));
         }
         if (el.label) {
-          var lyOff = (el.detail === 'lamp-post' || el.detail === 'light' || el.detail === 'dome' || el.detail === 'holo-radar' || el.detail === 'holo-table')
-            ? (cy + cr + 18)
+          var lyOff = /^(lamp-post|light|dome|holo-radar|holo-table|round-bed|magic-circle|abyss-rift|ferris-wheel|lighthouse-tower|lifeguard-tower|familiar-nest|coin-telescope)$/.test(el.detail || '')
+            ? (cy + cr + 16)
             : cy;
           floatingLabels.push({ x: cx, y: lyOff, text: el.label });
         }
@@ -2009,7 +2564,7 @@ const __twMapCoreScope = {};
         svg.push('</g>');
       } else {
         var rx = Number(g.x || 120), ry = Number(g.y || 120), rw = Number(g.w || 100), rh = Number(g.h || 56);
-        var skipBaseRect = (el.detail === 'crosswalk' || el.detail === 'door-swing' || el.detail === 'boat' || el.detail === 'torii');
+        var skipBaseRect = /^(crosswalk|door-swing|boat|torii|classroom-grid|low-tea-table|vanity-mirror|open-wardrobe|vending-machine|shoe-locker-wall|trash-sorting|escalator-pair|clothing-racks|shop-shelves|fitting-rooms|beach-showers|service-counter|hotel-reception|crepe-counter|food-court-tables|cafe-booths|banquet-tables|cinema-seats|claw-machines|arcade-cabinets|sky-bar-counter|dj-booth|ac-unit-row|alley-trash|wire-fence|clinic-op-table|medical-bay|mana-pods|gear-racks|ticket-gates|bookshelf-aisle|park-playground|crisis-cordon|torii-shrine|beach-umbrella-set|surfboard-gear|beach-bbq|tetrapods|yacht-berth|fishing-crates|mall-directory|power-pole|glass-wall)$/.test(el.detail || '');
         if (!skipBaseRect) {
           var strokeW = isSelected ? '2.6' : (el.locked ? '1.3' : '1.5');
           var strokeCol = isSelected ? '#B84B36' : '#5E615B';
@@ -2020,9 +2575,8 @@ const __twMapCoreScope = {};
         }
         if (el.label) {
           // 如果内部装有复杂家具/屋顶细节，把小巧半透明标签放在上沿或底部，绝不糊在图形正中央
-          var labelY = (el.detail === 'workstation-row' || el.detail === 'conf-table' || el.detail === 'sofa-set' || el.detail === 'bed' || el.detail === 'containers')
-            ? (ry - 9)
-            : (ry + rh / 2);
+          var topEdgeLabel = /^(workstation-row|conf-table|sofa-set|bed|containers|classroom-grid|tatami-kotatsu|low-tea-table|sento-baths|food-court-tables|cafe-booths|banquet-tables|cinema-seats|claw-machines|arcade-cabinets|king-bed|apartment-kit|jacuzzi-tub|club-booths|casino-tables|clinic-op-table|medical-bay|mana-pods|holo-sandtable|command-wall|park-playground|beach-umbrella-set|giant-aquarium|karesansui|kendo-floor|rooftop-fence)$/.test(el.detail || '');
+          var labelY = topEdgeLabel ? (ry - 9) : (ry + rh / 2);
           floatingLabels.push({ x: Math.round(rx + rw / 2), y: Math.round(labelY), text: el.label });
         }
       }
@@ -2166,7 +2720,13 @@ const __twMapCoreScope = {};
 
   function resolveBlueprintFromHint(hintText, locObj) {
     var raw = String(hintText || '').trim();
-    if (raw && SCENE_BLUEPRINTS[raw]) return raw;
+    if (raw === '室内场所' || raw === 'indoor_room') return 'indoor_room';
+    if (raw && (SCENE_BLUEPRINTS[raw] || hasModularBlueprint(raw))) return raw;
+    var assets = getAssets();
+    if (assets && typeof assets.matchBlueprintPrecision === 'function') {
+      var precision = assets.matchBlueprintPrecision(locObj || { name: raw, brief: '' }, raw);
+      if (precision.blueprintId && precision.score >= 40) return precision.blueprintId;
+    }
     if (raw) {
       if (/室内|房间|书店|咖啡|旅店|店|教室|安全屋/.test(raw)) return 'indoor_room';
       var matched = matchBlueprintText(raw);
@@ -2253,15 +2813,27 @@ const __twMapCoreScope = {};
 
       var connectToken = f['相连'] || f['连接'] || f['出口'] || f['connect'] || f['link'] || '';
       var regionToken = f['所属'] || f['地区'] || f['城市'] || f['region'] || '';
+      var districtToken = f['片区'] || f['街区'] || f['district'] || '';
       var blueprintHint = f['蓝图'] || f['样式'] || f['类型'] || f['blueprint'] || f['type'] || '';
       var briefText = f['简介'] || f['描述'] || f['brief'] || '';
       var roadName = f['路线'] || f['通道'] || f['road'] || '相连街巷';
 
       var neighborLoc = findLocationByNameOrKey(mapData, connectToken, false) || playerLoc;
-      var targetReg = findLocationByNameOrKey(mapData, regionToken, 'only')
+      var explicitDistrict = districtToken ? findLocationByNameOrKey(mapData, districtToken, false) : null;
+      var ownerAsRegion = findLocationByNameOrKey(mapData, regionToken, 'only');
+      var ownerAsDistrict = !ownerAsRegion && regionToken ? findLocationByNameOrKey(mapData, regionToken, false) : null;
+      var targetReg = explicitDistrict || ownerAsDistrict || ownerAsRegion
         || (neighborLoc && findLocation(mapData, neighborLoc.parent))
         || (playerLoc && findLocation(mapData, playerLoc.parent))
         || regions[0];
+
+      // 防止嵌套超过 4 层：若目标父节点本身已是片区下的建筑，则挂到它所属的片区里
+      if (targetReg && targetReg.scale !== 'region' && targetReg.parent) {
+        var tpParent = findLocation(mapData, targetReg.parent);
+        if (tpParent && tpParent.scale !== 'region' && tpParent.scale !== 'world') {
+          targetReg = tpParent;
+        }
+      }
 
       if (!targetReg) {
         report.warnings.push('新增地点「' + locName + '」缺少所属地区。');
@@ -2425,19 +2997,52 @@ const __twMapCoreScope = {};
       var propId = targetSceneLoc.key + '_prop_auto_' + hashSeed(propName).toString(36);
       var newPropEl;
 
-      if (/异变|裂隙|雷达|法阵|监测|魔法/.test(propStyle + ' ' + propName)) {
+      var propText = propStyle + ' ' + propName;
+      if (/裂隙|深渊/.test(propText)) {
+        newPropEl = { id: propId, category: 'danger', shape: 'circle', material: 'glass', detail: 'abyss-rift', geometry: { x: pt[0], y: pt[1], r: 34 }, label: propName };
+      } else if (/法阵|魔法阵|结界/.test(propText)) {
+        newPropEl = { id: propId, category: 'magic', shape: 'circle', material: 'glass', detail: 'magic-circle', geometry: { x: pt[0], y: pt[1], r: 36 }, label: propName };
+      } else if (/警戒线|封锁/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'rect', material: 'concrete', detail: 'crisis-cordon', geometry: { x: pt[0] - 80, y: pt[1] - 8, w: 160, h: 16 }, label: propName };
+      } else if (/培养舱/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'glass', detail: 'mana-pods', geometry: { x: pt[0] - 72, y: pt[1] - 32, w: 144, h: 64 }, label: propName };
+      } else if (/沙盘|全息/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'glass', detail: 'holo-sandtable', geometry: { x: pt[0] - 76, y: pt[1] - 38, w: 152, h: 76 }, label: propName };
+      } else if (/异变|雷达|监测|魔法/.test(propText)) {
         newPropEl = { id: propId, category: 'danger', shape: 'circle', material: 'glass', detail: 'holo-radar', geometry: { x: pt[0], y: pt[1], r: 34 }, label: propName };
-      } else if (/灯|火|光|信标/.test(propStyle + ' ' + propName)) {
+      } else if (/遮阳伞|躺椅|沙滩垫/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'beach', detail: 'beach-umbrella-set', geometry: { x: pt[0] - 76, y: pt[1] - 38, w: 152, h: 76 }, label: propName };
+      } else if (/冲浪板|泳圈|沙滩球/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'rect', material: 'beach', detail: 'surfboard-gear', geometry: { x: pt[0] - 58, y: pt[1] - 28, w: 116, h: 56 }, label: propName };
+      } else if (/游艇|快艇/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'rect', material: 'glass', detail: 'yacht-berth', geometry: { x: pt[0] - 72, y: pt[1] - 24, w: 144, h: 48 }, label: propName };
+      } else if (/水族箱|水槽/.test(propText)) {
+        newPropEl = { id: propId, category: 'terrain', shape: 'rect', material: 'ocean', detail: 'giant-aquarium', geometry: { x: pt[0] - 84, y: pt[1] - 42, w: 168, h: 84 }, label: propName };
+      } else if (/摩天轮/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'circle', material: 'metal', detail: 'ferris-wheel', geometry: { x: pt[0], y: pt[1], r: 52 }, label: propName };
+      } else if (/被炉|榻榻米/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'tatami', detail: 'tatami-kotatsu', geometry: { x: pt[0] - 68, y: pt[1] - 52, w: 136, h: 104 }, label: propName };
+      } else if (/使魔|宠物窝|食盆/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'circle', material: 'wood', detail: 'familiar-nest', geometry: { x: pt[0], y: pt[1], r: 20 }, label: propName };
+      } else if (/贩卖机/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'metal', detail: 'vending-machine', geometry: { x: pt[0] - 48, y: pt[1] - 18, w: 96, h: 36 }, label: propName };
+      } else if (/娃娃机/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'glass', detail: 'claw-machines', geometry: { x: pt[0] - 70, y: pt[1] - 28, w: 140, h: 56 }, label: propName };
+      } else if (/手术台/.test(propText)) {
+        newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'lab', detail: 'clinic-op-table', geometry: { x: pt[0] - 60, y: pt[1] - 42, w: 120, h: 84 }, label: propName };
+      } else if (/鸟居/.test(propText)) {
+        newPropEl = { id: propId, category: 'decoration', shape: 'rect', detail: 'torii-shrine', geometry: { x: pt[0] - 54, y: pt[1] - 14, w: 108, h: 28 }, label: propName };
+      } else if (/灯|火|光|信标/.test(propText)) {
         newPropEl = { id: propId, category: 'decoration', shape: 'circle', detail: 'lamp-post', geometry: { x: pt[0], y: pt[1], r: 12 }, label: propName };
-      } else if (/船|艇|舟/.test(propStyle + ' ' + propName)) {
+      } else if (/船|艇|舟/.test(propText)) {
         newPropEl = { id: propId, category: 'decoration', shape: 'rect', detail: 'boat', geometry: { x: pt[0] - 40, y: pt[1] - 14, w: 80, h: 28 }, label: propName };
-      } else if (/沙发|卡座/.test(propStyle + ' ' + propName)) {
+      } else if (/沙发|卡座/.test(propText)) {
         newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'carpet', detail: 'sofa-set', geometry: { x: pt[0] - 58, y: pt[1] - 42, w: 116, h: 84 }, label: propName };
-      } else if (/桌|会议/.test(propStyle + ' ' + propName)) {
+      } else if (/桌|会议/.test(propText)) {
         newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'wood', detail: 'conf-table', geometry: { x: pt[0] - 66, y: pt[1] - 36, w: 132, h: 72 }, label: propName };
-      } else if (/树|林/.test(propStyle + ' ' + propName)) {
+      } else if (/树|林/.test(propText)) {
         newPropEl = { id: propId, category: 'terrain', shape: 'circle', detail: 'tree-canopy', geometry: { x: pt[0], y: pt[1], r: 28 }, label: propName };
-      } else if (/石|岩/.test(propStyle + ' ' + propName)) {
+      } else if (/石|岩/.test(propText)) {
         newPropEl = { id: propId, category: 'terrain', shape: 'circle', detail: 'rock-facet', geometry: { x: pt[0], y: pt[1], r: 24 }, label: propName };
       } else {
         newPropEl = { id: propId, category: 'furniture', shape: 'rect', material: 'wood', detail: 'shelf', geometry: { x: pt[0] - 52, y: pt[1] - 24, w: 104, h: 48 }, label: propName };
@@ -2609,6 +3214,8 @@ const __twMapCoreScope = {};
     SCENE_CATEGORIES: SCENE_CATEGORIES,
     SCENE_BLUEPRINTS: SCENE_BLUEPRINTS,
     THEMES: THEMES,
+    getAssets: getAssets,
+    getBlueprintInfo: getBlueprintInfo,
     detectSceneBlueprint: detectSceneBlueprint,
     hashSeed: hashSeed,
     createRng: createRng,
@@ -2621,10 +3228,14 @@ const __twMapCoreScope = {};
     findLocation: findLocation,
     getRegions: getRegions,
     getLocationsInRegion: getLocationsInRegion,
+    getBuildingsInDistrict: getBuildingsInDistrict,
+    resolveHierarchyForKey: resolveHierarchyForKey,
+    ensureBuildingsForDistrict: ensureBuildingsForDistrict,
     getConnectedNeighbors: getConnectedNeighbors,
     validateMapData: validateMapData,
     renderWorldSvg: renderWorldSvg,
     renderRegionSvg: renderRegionSvg,
+    renderBuildingSvg: renderBuildingSvg,
     renderSceneSvg: renderSceneSvg,
     stripThinkingBlocks: stripThinkingBlocks,
     parseAiReplyPosition: parseAiReplyPosition,

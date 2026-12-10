@@ -219,10 +219,19 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
     }).join('；'));
   }
 
-  mapLines.push('现有地理清单（同名地点请严格复用原名，不要重复新建）：');
+  mapLines.push('现有四层地理清单（地区 → 片区 → 建筑；同名地点请严格复用原名，不要重复新建）：');
   for (const reg of regions.slice(0, 12)) {
     const subs = MapCore.getLocationsInRegion(mapData, reg.key);
-    mapLines.push(`- ${reg.name}：${subs.slice(0, 15).map(s => s.name).join('、') || '暂无细化地点'}`);
+    const subParts = subs.slice(0, 12).map(s => {
+      const blds = typeof MapCore.getBuildingsInDistrict === 'function'
+        ? MapCore.getBuildingsInDistrict(mapData, s.key)
+        : [];
+      if (blds.length) {
+        return `${s.name}[${blds.slice(0, 6).map(b => b.name).join('、')}]`;
+      }
+      return s.name;
+    });
+    mapLines.push(`- ${reg.name}：${subParts.join('、') || '暂无细化片区'}`);
   }
 
   // 多楼层批量切片预算：总计约 9000 字以内，按条分配上限，保留最关键的结尾推进
@@ -244,10 +253,10 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
     '你的唯一任务是阅读「当前地图状态」和「新增未读剧情楼层」，按时间顺序提炼出最终的地点新增、场景变化、人物位置与主角最终落点，并只输出标准地图标签。',
     '严格规则：',
     '1. 绝对不要续写剧情、不要解释分析，只输出标签行。',
-    '2. 只有当这段剧情里真正踏入了现有地理清单尚未收录的新地点时，才输出新建标签（可多条）：',
-    '   <map_add>名称: 新地点名 | 所属: 地区名 | 相连: 相邻已有地点名 | 蓝图: 室内场所/校园/住宅街区/车站/运河水街/港区/机构总部/古都社林/观测站/温泉乡/野外险境 | 简介: 一句话环境说明</map_add>',
-    '3. 若某场景新出现显著异变点、机关或关键物件，按需附带：',
-    '   <map_prop>名称: 物件名 | 样式: 异变雷达/暖光灯/船只/沙发/会议桌/树木/岩石 | 位置: 中央/左上/右上/左下/右下 | 地点: 所在地点名</map_prop>',
+    '2. 只有当这段剧情里真正踏入了现有地理清单尚未收录的新片区或新建筑时，才输出新建标签（直接写自然的中文建筑/地点名与一句话简介即可，不必记素材编号，本地引擎会自动匹配 60 套场景模板与异变/夜景叠层；具体建筑请填「片区: 所属片区名」）：',
+    '   <map_add>名称: 新地点或建筑名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境与状态说明</map_add>',
+    '3. 若某场景新出现显著异变点、机关或关键物件，按需附带（样式写自然中文物件名即可，如深渊裂隙/魔法阵/警戒线/培养舱/遮阳伞/贩卖机/沙发/手术台）：',
+    '   <map_prop>名称: 物件名 | 样式: 自然中文物件类型 | 位置: 中央/左上/右上/左下/右下 | 地点: 所在地点名</map_prop>',
     '4. 若有明确名字的同伴或重要 NPC 在本段剧情中出现或移动到了某地点，按需附带（不要把主角自己写成 map_npc）：',
     '   <map_npc>角色: 角色名 | 地点: 所在地点名</map_npc>',
     '5. 若某处地点发生了明显环境变化（如受损、封锁、异变降临），可按需更新其状态简介：',

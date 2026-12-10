@@ -55,6 +55,7 @@ const uiState = {
   open: false,
   viewLayer: 'region',
   activeRegionKey: '',
+  activeDistrictKey: '',
   activeLocationKey: '',
   selectedKey: '',
   fogOfWar: true,
@@ -63,6 +64,7 @@ const uiState = {
   cameras: {
     world: { cx: 500, cy: 310, zoom: 1 },
     region: { cx: 500, cy: 310, zoom: 1 },
+    building: { cx: 500, cy: 310, zoom: 1 },
     scene: { cx: 400, cy: 260, zoom: 1 }
   }
 };
@@ -281,6 +283,7 @@ function loadMapStateForChat() {
   alignPointersToPlayer();
   fitCameraToContent('world');
   fitCameraToContent('region');
+  fitCameraToContent('building');
   fitCameraToContent('scene');
   syncExtensionPrompt();
 }
@@ -346,10 +349,10 @@ function buildAutoInjectPrompt(data) {
   lines.push('1. 请勿在 <thought>/<thinking> 思考过程内输出任何地图标记，仅在正式回复最末尾附带。');
   lines.push('2. 每轮正式回复末尾，用一行标注主角当前所在位置：');
   lines.push('   <map_pos>地点: 当前地点名</map_pos>');
-  lines.push('3. 当剧情首次踏入地图里尚未出现的新地点时，在 <map_pos> 之前先附带一行新增声明（系统会自动排版连线并按蓝图绘出微缩 2D 平面图，无需输出坐标）：');
-  lines.push('   <map_add>名称: 新地点名 | 所属: 地区名 | 相连: 相邻已有地点名 | 蓝图: 室内场所/校园/住宅街区/车站/运河水街/港区/机构总部/古都社林/观测站/温泉乡/野外险境 | 简介: 一句话环境说明</map_add>');
+  lines.push('3. 当剧情首次踏入地图里尚未出现的新地点时，在 <map_pos> 之前先附带一行新增声明（直接写自然中文名称与环境说明即可，本地素材库会自动精准匹配 60 套建筑与街区平面图，无需输出坐标）：');
+  lines.push('   <map_add>名称: 新地点名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境说明</map_add>');
   lines.push('4. 若在当前场景中出现重要新物件、机关、线索或异常点，可按需附带一行：');
-  lines.push('   <map_prop>名称: 物件名 | 样式: 异变雷达/暖光灯/船只/沙发/会议桌/树木/岩石 | 位置: 中央/左上/右上/左下/右下</map_prop>');
+  lines.push('   <map_prop>名称: 物件名 | 样式: 自然中文物件类型(如深渊裂隙/警戒线/魔法阵/沙发/贩卖机/遮阳伞) | 位置: 中央/左上/右上/左下/右下</map_prop>');
   lines.push('5. 如本轮未发生位置变动，保持输出当前所在位置的 <map_pos> 即可，无需重复 <map_add>。');
 
   return lines.join('\n');
@@ -554,13 +557,6 @@ function updateSyncButtonLabel() {
     refs.fab.title = tip;
     refs.fab.setAttribute('aria-label', tip);
   }
-  if (refs.fabBadge) {
-    const showBadge = unread.unreadCount > 0 && getSettings().updateMode === 'aux_api';
-    refs.fabBadge.hidden = !showBadge;
-    if (showBadge) {
-      refs.fabBadge.textContent = unread.unreadCount > 99 ? '99+' : String(unread.unreadCount);
-    }
-  }
 }
 
 function readLatestAiMessage() {
@@ -587,16 +583,21 @@ function applyTagTextToMap(rawTagText, sourceLabel, force, syncNote = '') {
 
   if (report.changed) {
     if (report.movedTo) {
+      const h = MapCore.resolveHierarchyForKey(mapData, report.movedTo.key);
+      uiState.activeRegionKey = h.regionKey || uiState.activeRegionKey;
+      uiState.activeDistrictKey = h.districtKey || uiState.activeDistrictKey;
       uiState.activeLocationKey = report.movedTo.key;
-      if (report.movedTo.parent) uiState.activeRegionKey = report.movedTo.parent;
       uiState.selectedKey = report.movedTo.key;
     } else if (report.addedLocations.length > 0) {
       const newest = report.addedLocations[report.addedLocations.length - 1];
+      const h = MapCore.resolveHierarchyForKey(mapData, newest.key);
+      uiState.activeRegionKey = h.regionKey || uiState.activeRegionKey;
+      uiState.activeDistrictKey = h.districtKey || uiState.activeDistrictKey;
       uiState.activeLocationKey = newest.key;
-      if (newest.parent) uiState.activeRegionKey = newest.parent;
       uiState.selectedKey = newest.key;
     }
     fitCameraToContent('region');
+    fitCameraToContent('building');
     saveMapStateForChat();
     renderAll();
 
@@ -817,9 +818,14 @@ function fitCameraToContent(layer) {
     cam.zoom = 1;
     return;
   }
-  const nodes = k === 'world'
-    ? MapCore.getRegions(mapData)
-    : MapCore.getLocationsInRegion(mapData, uiState.activeRegionKey);
+  let nodes = [];
+  if (k === 'world') {
+    nodes = MapCore.getRegions(mapData);
+  } else if (k === 'region') {
+    nodes = MapCore.getLocationsInRegion(mapData, uiState.activeRegionKey);
+  } else if (k === 'building') {
+    nodes = MapCore.getBuildingsInDistrict(mapData, uiState.activeDistrictKey);
+  }
   if (!nodes || !nodes.length) {
     cam.cx = sz[0] / 2;
     cam.cy = sz[1] / 2;
@@ -827,7 +833,8 @@ function fitCameraToContent(layer) {
     return;
   }
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const padX = 150, padY = 115;
+  const padX = k === 'building' ? 140 : 150;
+  const padY = k === 'building' ? 105 : 115;
   for (const n of nodes) {
     const p = n.position || [500, 310];
     if (p[0] - padX < minX) minX = p[0] - padX;
@@ -843,18 +850,12 @@ function fitCameraToContent(layer) {
 }
 
 function alignPointersToPlayer() {
-  const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
-  const regs = MapCore.getRegions(mapData);
-  if (pLoc) {
-    uiState.activeLocationKey = pLoc.key;
-    uiState.activeRegionKey = pLoc.parent || (regs[0] && regs[0].key) || '';
-    uiState.selectedKey = pLoc.key;
-  } else if (regs[0]) {
-    uiState.activeRegionKey = regs[0].key;
-    const sub = MapCore.getLocationsInRegion(mapData, regs[0].key);
-    uiState.activeLocationKey = (sub[0] && sub[0].key) || '';
-    uiState.selectedKey = uiState.activeLocationKey || regs[0].key;
-  }
+  const pKey = MapCore.getPlayerLocationKey(mapData);
+  const h = MapCore.resolveHierarchyForKey(mapData, pKey);
+  uiState.activeRegionKey = h.regionKey || '';
+  uiState.activeDistrictKey = h.districtKey || '';
+  uiState.activeLocationKey = pKey || h.buildingKey || h.districtKey || '';
+  uiState.selectedKey = uiState.activeLocationKey || uiState.activeRegionKey || '';
 }
 
 function fillTavernInput(text) {
@@ -899,6 +900,17 @@ function renderCanvas() {
     });
   } else if (uiState.viewLayer === 'region') {
     svg = MapCore.renderRegionSvg(mapData, uiState.activeRegionKey, {
+      selectedKey: uiState.selectedKey,
+      fogOfWar: uiState.fogOfWar,
+      mode: 'play',
+      viewBox: vb
+    });
+  } else if (uiState.viewLayer === 'building') {
+    if (!uiState.activeDistrictKey) {
+      const h = MapCore.resolveHierarchyForKey(mapData, uiState.activeLocationKey || uiState.activeRegionKey);
+      uiState.activeDistrictKey = h.districtKey;
+    }
+    svg = MapCore.renderBuildingSvg(mapData, uiState.activeDistrictKey, {
       selectedKey: uiState.selectedKey,
       fogOfWar: uiState.fogOfWar,
       mode: 'play',
@@ -967,6 +979,21 @@ function renderSidePanel() {
     el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
       el('button', {
         type: 'button',
+        className: 'tw-ext-map-btn',
+        textContent: '查看此处建筑图',
+        onClick: () => {
+          if (!pLoc) return;
+          const h = MapCore.resolveHierarchyForKey(mapData, pLoc.key);
+          uiState.activeRegionKey = h.regionKey || uiState.activeRegionKey;
+          uiState.activeDistrictKey = h.districtKey || pLoc.key;
+          uiState.viewLayer = 'building';
+          MapCore.ensureBuildingsForDistrict(mapData, uiState.activeDistrictKey);
+          fitCameraToContent('building');
+          renderAll();
+        }
+      }),
+      el('button', {
+        type: 'button',
         className: 'tw-ext-map-btn tw-ext-map-btn-teal',
         textContent: '查看此处 2D 平面图',
         onClick: () => {
@@ -980,34 +1007,80 @@ function renderSidePanel() {
     ])
   ]));
 
-  // 2. 选中查看地点卡
-  if (viewLoc && viewLoc.scale !== 'region' && (!pLoc || viewLoc.key !== pLoc.key)) {
-    const vReg = MapCore.findLocation(mapData, viewLoc.parent);
+  // 2. 选中查看节点卡（支持地区、片区与具体建筑的快捷进入按钮）
+  if (viewLoc && (!pLoc || viewLoc.key !== pLoc.key)) {
+    const vParent = MapCore.findLocation(mapData, viewLoc.parent);
+    const isRegionNode = viewLoc.scale === 'region';
+    const isDistrictNode = !isRegionNode && vParent && vParent.scale === 'region';
+    const actionButtons = [];
+
+    if (isRegionNode) {
+      actionButtons.push(el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+        textContent: '进入该地区图',
+        onClick: () => {
+          uiState.activeRegionKey = viewLoc.key;
+          uiState.viewLayer = 'region';
+          fitCameraToContent('region');
+          renderAll();
+        }
+      }));
+    } else if (isDistrictNode) {
+      actionButtons.push(el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+        textContent: '进入片区建筑图',
+        onClick: () => {
+          uiState.activeRegionKey = vParent.key;
+          uiState.activeDistrictKey = viewLoc.key;
+          uiState.viewLayer = 'building';
+          MapCore.ensureBuildingsForDistrict(mapData, viewLoc.key);
+          fitCameraToContent('building');
+          renderAll();
+        }
+      }));
+      actionButtons.push(el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn',
+        textContent: '查看其 2D 平面',
+        onClick: () => {
+          uiState.activeLocationKey = viewLoc.key;
+          uiState.viewLayer = 'scene';
+          fitCameraToContent('scene');
+          renderAll();
+        }
+      }));
+    } else {
+      actionButtons.push(el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+        textContent: '进入室内 2D 平面',
+        onClick: () => {
+          uiState.activeLocationKey = viewLoc.key;
+          uiState.viewLayer = 'scene';
+          fitCameraToContent('scene');
+          renderAll();
+        }
+      }));
+    }
+
+    if (!isRegionNode) {
+      actionButtons.push(el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+        textContent: '写入输入框：前往此地',
+        onClick: () => {
+          const crossTxt = vParent && pReg && vParent.key !== pReg.key ? `${vParent.name}的` : '';
+          fillTavernInput(`我动身前往${crossTxt}「${viewLoc.name}」。`);
+        }
+      }));
+    }
+
     refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
       el('h3', { textContent: '正在查看：' + viewLoc.name }),
-      el('p', { textContent: (vReg ? `[${vReg.name}] ` : '') + (viewLoc.brief || '暂无说明') }),
-      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
-        el('button', {
-          type: 'button',
-          className: 'tw-ext-map-btn',
-          textContent: '查看其 2D 平面',
-          onClick: () => {
-            uiState.activeLocationKey = viewLoc.key;
-            uiState.viewLayer = 'scene';
-            fitCameraToContent('scene');
-            renderAll();
-          }
-        }),
-        el('button', {
-          type: 'button',
-          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
-          textContent: '写入输入框：前往此地',
-          onClick: () => {
-            const crossTxt = vReg && pReg && vReg.key !== pReg.key ? `${vReg.name}的` : '';
-            fillTavernInput(`我动身前往${crossTxt}「${viewLoc.name}」。`);
-          }
-        })
-      ])
+      el('p', { textContent: (vParent && vParent.scale !== 'world' ? `[${vParent.name}] ` : '') + (viewLoc.brief || '暂无说明') }),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, actionButtons)
     ]));
   }
 
@@ -1199,6 +1272,7 @@ function renderAll() {
   }
   if (refs.tabWorld) refs.tabWorld.setAttribute('aria-selected', String(uiState.viewLayer === 'world'));
   if (refs.tabRegion) refs.tabRegion.setAttribute('aria-selected', String(uiState.viewLayer === 'region'));
+  if (refs.tabBuilding) refs.tabBuilding.setAttribute('aria-selected', String(uiState.viewLayer === 'building'));
   if (refs.tabScene) refs.tabScene.setAttribute('aria-selected', String(uiState.viewLayer === 'scene'));
 
   updateZoomText();
@@ -1304,9 +1378,13 @@ function bindFabDragAndClick(fab) {
 
 function bindCanvasInteractions(svgHost) {
   let pan = null;
+  let pendingTap = null;
   let rafId = null;
   const activeTouch = {};
   let pinch = null;
+  let hadMultiTouch = false;
+  let gestureBlockUntil = 0;
+  let lastTap = { targetId: '', time: 0, x: 0, y: 0 };
 
   function sched() {
     if (rafId !== null) return;
@@ -1315,6 +1393,105 @@ function bindCanvasInteractions(svgHost) {
       updateZoomText();
       renderCanvas();
     });
+  }
+
+  function handleCanvasTap(tap, x, y) {
+    if (!tap) return;
+    const now = Date.now();
+    const targetId = tap.crossReg
+      ? `cross-reg:${tap.crossReg}:${tap.crossKey}`
+      : (tap.crossDist ? `cross-dist:${tap.crossDist}` : `node:${uiState.viewLayer}:${tap.nodeKey}`);
+
+    const isDoubleTap = Boolean(
+      lastTap.targetId === targetId &&
+      (now - lastTap.time) <= 380 &&
+      Math.hypot(x - lastTap.x, y - lastTap.y) <= 36
+    );
+
+    if (isDoubleTap) {
+      lastTap = { targetId: '', time: 0, x: 0, y: 0 };
+      // 双击：进入下一层或跨区/跨片区跳转
+      if (tap.crossReg) {
+        uiState.activeRegionKey = tap.crossReg;
+        uiState.selectedKey = tap.crossKey || '';
+        uiState.viewLayer = 'region';
+        fitCameraToContent('region');
+        renderAll();
+        return;
+      }
+      if (tap.crossDist) {
+        const distObj = MapCore.findLocation(mapData, tap.crossDist);
+        if (distObj) {
+          const h = MapCore.resolveHierarchyForKey(mapData, distObj.key);
+          uiState.activeRegionKey = h.regionKey || uiState.activeRegionKey;
+          uiState.activeDistrictKey = h.districtKey || distObj.key;
+          uiState.selectedKey = distObj.key;
+          uiState.viewLayer = 'building';
+          MapCore.ensureBuildingsForDistrict(mapData, uiState.activeDistrictKey);
+          fitCameraToContent('building');
+          renderAll();
+        }
+        return;
+      }
+      if (tap.nodeKey) {
+        const nodeObj = MapCore.findLocation(mapData, tap.nodeKey);
+        if (!nodeObj) return;
+        uiState.selectedKey = tap.nodeKey;
+        if (uiState.viewLayer === 'world' && nodeObj.scale === 'region') {
+          uiState.activeRegionKey = tap.nodeKey;
+          uiState.viewLayer = 'region';
+          fitCameraToContent('region');
+          renderAll();
+        } else if (uiState.viewLayer === 'region') {
+          uiState.activeDistrictKey = tap.nodeKey;
+          uiState.activeLocationKey = tap.nodeKey;
+          uiState.viewLayer = 'building';
+          MapCore.ensureBuildingsForDistrict(mapData, tap.nodeKey);
+          fitCameraToContent('building');
+          renderAll();
+        } else if (uiState.viewLayer === 'building') {
+          uiState.activeLocationKey = tap.nodeKey;
+          uiState.viewLayer = 'scene';
+          fitCameraToContent('scene');
+          renderAll();
+        }
+      }
+      return;
+    }
+
+    // 单击：绝不跳转，仅选中高亮并在底部提示“双击进入/跳转”
+    lastTap = { targetId, time: now, x, y };
+    if (tap.crossReg) {
+      const targetReg = MapCore.findLocation(mapData, tap.crossReg);
+      const targetLoc = MapCore.findLocation(mapData, tap.crossKey);
+      if (targetLoc) uiState.selectedKey = targetLoc.key;
+      renderAll();
+      if (refs.statusText) {
+        refs.statusText.textContent = `跨区通道「${(targetReg && targetReg.name) || '相邻地区'}」· 双击即可前往查看`;
+      }
+      return;
+    }
+    if (tap.crossDist) {
+      const distObj = MapCore.findLocation(mapData, tap.crossDist);
+      if (distObj) uiState.selectedKey = distObj.key;
+      renderAll();
+      if (refs.statusText) {
+        refs.statusText.textContent = `相邻片区「${(distObj && distObj.name) || '邻近片区'}」· 双击即可切换`;
+      }
+      return;
+    }
+    if (tap.nodeKey) {
+      const nodeObj = MapCore.findLocation(mapData, tap.nodeKey);
+      if (!nodeObj) return;
+      uiState.selectedKey = tap.nodeKey;
+      renderAll();
+      if (refs.statusText) {
+        const nextHint = uiState.viewLayer === 'world'
+          ? '双击进入地区图'
+          : (uiState.viewLayer === 'region' ? '双击进入建筑图' : (uiState.viewLayer === 'building' ? '双击进入室内场景平面' : ''));
+        refs.statusText.textContent = `已选中「${nodeObj.name}」${nextHint ? ' · ' + nextHint : ''}`;
+      }
+    }
   }
 
   svgHost.addEventListener('wheel', e => {
@@ -1346,53 +1523,52 @@ function bindCanvasInteractions(svgHost) {
     if (e.pointerType === 'touch') {
       activeTouch[e.pointerId] = { x: e.clientX, y: e.clientY };
       const tIds = Object.keys(activeTouch);
-      if (tIds.length === 2) {
+      if (tIds.length >= 2) {
+        // 第二根手指落地：立刻取消待定点击与单指拖拽，进入双指中点锚定缩放并启用防误触冷却
+        hadMultiTouch = true;
+        gestureBlockUntil = Date.now() + 380;
+        pendingTap = null;
         pan = null;
         svgHost.classList.remove('is-panning');
         const pA = activeTouch[tIds[0]], pB = activeTouch[tIds[1]];
+        const svgElP = svgHost.querySelector('svg');
+        const rectP = svgElP ? svgElP.getBoundingClientRect() : null;
         const camP = getCamera(uiState.viewLayer);
+        const oldVbP = computeLayerViewBox(uiState.viewLayer);
+        const midX = (pA.x + pB.x) / 2;
+        const midY = (pA.y + pB.y) / 2;
+        const relX = rectP && rectP.width ? (midX - rectP.left) / rectP.width : 0.5;
+        const relY = rectP && rectP.height ? (midY - rectP.top) / rectP.height : 0.5;
         pinch = {
           startDist: Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y)),
-          startZoom: camP.zoom
+          startZoom: camP.zoom,
+          wx: oldVbP[0] + relX * oldVbP[2],
+          wy: oldVbP[1] + relY * oldVbP[3]
         };
         e.preventDefault();
         return;
       }
+      if (tIds.length === 1) {
+        hadMultiTouch = false;
+      }
     }
 
+    // 记录潜在点击目标（单击只选中不跳转，双击才进入下一层/跨区跳转）
     const cross = e.target.closest('.cross-region-exit');
-    if (cross) {
-      const cKey = cross.getAttribute('data-node-key');
-      const cReg = cross.getAttribute('data-cross-region');
-      if (cReg) {
-        uiState.activeRegionKey = cReg;
-        uiState.selectedKey = cKey || '';
-        uiState.viewLayer = 'region';
-        fitCameraToContent('region');
-        renderAll();
-      }
-      return;
-    }
-
-    const nodeEl = e.target.closest('.map-node');
-    if (nodeEl) {
-      const nk = nodeEl.getAttribute('data-node-key');
-      const nodeObj = MapCore.findLocation(mapData, nk);
-      if (nodeObj) {
-        uiState.selectedKey = nk;
-        if (nodeObj.scale === 'region') {
-          uiState.activeRegionKey = nk;
-          if (uiState.viewLayer === 'world') {
-            uiState.viewLayer = 'region';
-            fitCameraToContent('region');
-          }
-        } else {
-          uiState.activeLocationKey = nk;
-          if (nodeObj.parent) uiState.activeRegionKey = nodeObj.parent;
-        }
-        renderAll();
-      }
-      return;
+    const crossDist = !cross ? e.target.closest('.cross-district-exit') : null;
+    const nodeEl = (!cross && !crossDist) ? e.target.closest('.map-node') : null;
+    if (Date.now() >= gestureBlockUntil && (cross || crossDist || nodeEl)) {
+      pendingTap = {
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        crossKey: cross ? cross.getAttribute('data-node-key') : '',
+        crossReg: cross ? cross.getAttribute('data-cross-region') : '',
+        crossDist: crossDist ? crossDist.getAttribute('data-cross-district') : '',
+        nodeKey: nodeEl ? nodeEl.getAttribute('data-node-key') : ''
+      };
+    } else {
+      pendingTap = null;
     }
 
     const svgEl = svgHost.querySelector('svg');
@@ -1401,8 +1577,16 @@ function bindCanvasInteractions(svgHost) {
     if (!rect.width || !rect.height) return;
     const vb = computeLayerViewBox(uiState.viewLayer);
     const cam = getCamera(uiState.viewLayer);
-    pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, scx: cam.cx, scy: cam.cy, sxRatio: vb[2] / rect.width, syRatio: vb[3] / rect.height };
-    svgHost.classList.add('is-panning');
+    pan = {
+      id: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      scx: cam.cx,
+      scy: cam.cy,
+      sxRatio: vb[2] / rect.width,
+      syRatio: vb[3] / rect.height,
+      started: false
+    };
     e.preventDefault();
   });
 
@@ -1416,27 +1600,74 @@ function bindCanvasInteractions(svgHost) {
           const pA = activeTouch[tIds[0]], pB = activeTouch[tIds[1]];
           const dist = Math.max(12, Math.hypot(pA.x - pB.x, pA.y - pB.y));
           const camP = getCamera(uiState.viewLayer);
-          camP.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((pinch.startZoom * (dist / pinch.startDist)).toFixed(3))));
+          const sz = getLayerBaseSize(uiState.viewLayer);
+          const nz = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((pinch.startZoom * (dist / pinch.startDist)).toFixed(3))));
+          const svgElP = svgHost.querySelector('svg');
+          const rectP = svgElP ? svgElP.getBoundingClientRect() : null;
+          camP.zoom = nz;
+          if (rectP && rectP.width && rectP.height) {
+            const midX = (pA.x + pB.x) / 2;
+            const midY = (pA.y + pB.y) / 2;
+            const relX = (midX - rectP.left) / rectP.width;
+            const relY = (midY - rectP.top) / rectP.height;
+            const nw = sz[0] / nz, nh = sz[1] / nz;
+            camP.cx = Math.round((pinch.wx - relX * nw) + nw / 2);
+            camP.cy = Math.round((pinch.wy - relY * nh) + nh / 2);
+          }
+          gestureBlockUntil = Date.now() + 380;
           sched();
           return;
         }
       }
     }
+
     if (!pan || e.pointerId !== pan.id) return;
+    const dx = e.clientX - pan.sx;
+    const dy = e.clientY - pan.sy;
+    if (!pan.started) {
+      // 超过 10px 阈值才进入拖拽并取消潜在点击，兼容手指轻颤与压在节点上拖图
+      if (Math.hypot(dx, dy) <= 10) return;
+      pan.started = true;
+      pendingTap = null;
+      svgHost.classList.add('is-panning');
+    }
     const cam = getCamera(uiState.viewLayer);
-    cam.cx = Math.round(pan.scx - (e.clientX - pan.sx) * pan.sxRatio);
-    cam.cy = Math.round(pan.scy - (e.clientY - pan.sy) * pan.syRatio);
+    cam.cx = Math.round(pan.scx - dx * pan.sxRatio);
+    cam.cy = Math.round(pan.scy - dy * pan.syRatio);
     sched();
   };
 
   const onUp = e => {
+    const isCancel = e.type === 'pointercancel';
     if (e.pointerType === 'touch' && activeTouch[e.pointerId]) {
       delete activeTouch[e.pointerId];
-      if (Object.keys(activeTouch).length < 2) pinch = null;
+      if (Object.keys(activeTouch).length < 2) {
+        if (pinch) {
+          pinch = null;
+          gestureBlockUntil = Date.now() + 380;
+        }
+      }
     }
-    if (!pan || e.pointerId !== pan.id) return;
-    pan = null;
-    svgHost.classList.remove('is-panning');
+
+    const wasPanning = Boolean(pan && pan.id === e.pointerId && pan.started);
+    if (pan && e.pointerId === pan.id) {
+      pan = null;
+      svgHost.classList.remove('is-panning');
+    }
+
+    if (pendingTap && e.pointerId === pendingTap.id) {
+      const tapToRun = pendingTap;
+      pendingTap = null;
+      const dist = Math.hypot(e.clientX - tapToRun.sx, e.clientY - tapToRun.sy);
+      const remainingTouches = Object.keys(activeTouch).length;
+      if (!isCancel && !wasPanning && !hadMultiTouch && remainingTouches === 0 && dist <= 10 && Date.now() >= gestureBlockUntil) {
+        handleCanvasTap(tapToRun, e.clientX, e.clientY);
+      }
+    }
+
+    if (Object.keys(activeTouch).length === 0) {
+      hadMultiTouch = false;
+    }
   };
 
   window.addEventListener('pointermove', onMove);
@@ -1451,19 +1682,50 @@ function bindCanvasInteractions(svgHost) {
 
 // --- 挂载主界面、酒馆扩展设置面板与扩展菜单入口 ---
 
+function createDigitalGlobeIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('id', 'tw-ext-map-fab-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '20');
+  svg.setAttribute('height', '20');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.45');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const specs = [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['ellipse', { cx: '12', cy: '12', rx: '4.1', ry: '9' }],
+    ['line', { x1: '3', y1: '12', x2: '21', y2: '12' }],
+    ['path', { d: 'M4.5 7.6 Q12 9.5 19.5 7.6' }],
+    ['path', { d: 'M4.5 16.4 Q12 14.5 19.5 16.4' }],
+    ['circle', { cx: '12', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '16.1', cy: '8.3', r: '0.95', fill: 'currentColor', stroke: 'none' }],
+    ['circle', { cx: '7.9', cy: '15.7', r: '0.95', fill: 'currentColor', stroke: 'none' }]
+  ];
+  for (const [tag, attrs] of specs) {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  return svg;
+}
+
 function mountMainOverlay() {
   document.getElementById('tw-ext-map-root')?.remove();
   document.getElementById('tw-ext-map-fab')?.remove();
   document.getElementById('tw-ext-map-backdrop')?.remove();
 
-  const fabIcon = el('span', { id: 'tw-ext-map-fab-icon', textContent: '图' });
-  const fabBadge = el('span', { id: 'tw-ext-map-fab-badge', hidden: true });
+  const fabIcon = createDigitalGlobeIcon();
   const fab = el('button', {
     id: 'tw-ext-map-fab',
     type: 'button',
     'data-extension-id': MODULE_ID,
     'aria-label': '打开 2D 地图面板'
-  }, [fabIcon, fabBadge]);
+  }, [fabIcon]);
 
   // 现代浏览器启用原生 Top-Layer popover="manual"，彻底摆脱 body 高度/overflow/z-index 截断
   if (typeof fab.showPopover === 'function') {
@@ -1472,7 +1734,34 @@ function mountMainOverlay() {
 
   const tabWorld = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '世界图', onClick: () => { uiState.viewLayer = 'world'; fitCameraToContent('world'); renderAll(); } });
   const tabRegion = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '地区图', onClick: () => { uiState.viewLayer = 'region'; fitCameraToContent('region'); renderAll(); } });
-  const tabScene = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '场景平面', onClick: () => { uiState.viewLayer = 'scene'; fitCameraToContent('scene'); renderAll(); } });
+  const tabBuilding = el('button', {
+    type: 'button',
+    className: 'tw-ext-map-btn',
+    textContent: '建筑图',
+    onClick: () => {
+      const h = MapCore.resolveHierarchyForKey(mapData, uiState.selectedKey || uiState.activeDistrictKey || uiState.activeLocationKey || uiState.activeRegionKey);
+      if (h.regionKey) uiState.activeRegionKey = h.regionKey;
+      if (h.districtKey) uiState.activeDistrictKey = h.districtKey;
+      uiState.viewLayer = 'building';
+      if (uiState.activeDistrictKey) MapCore.ensureBuildingsForDistrict(mapData, uiState.activeDistrictKey);
+      fitCameraToContent('building');
+      renderAll();
+    }
+  });
+  const tabScene = el('button', {
+    type: 'button',
+    className: 'tw-ext-map-btn',
+    textContent: '场景平面',
+    onClick: () => {
+      if (!uiState.activeLocationKey || (MapCore.findLocation(mapData, uiState.activeLocationKey)?.scale === 'region')) {
+        const h = MapCore.resolveHierarchyForKey(mapData, uiState.selectedKey || uiState.activeDistrictKey || uiState.activeRegionKey);
+        uiState.activeLocationKey = h.buildingKey || h.districtKey || uiState.activeLocationKey;
+      }
+      uiState.viewLayer = 'scene';
+      fitCameraToContent('scene');
+      renderAll();
+    }
+  });
   const btnClose = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '关闭', 'aria-label': '关闭地图面板', onClick: closeDrawer });
 
   const titleText = el('span', { className: 'tw-ext-map-title', textContent: '2D 地图' });
@@ -1483,7 +1772,7 @@ function mountMainOverlay() {
       el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0;' }, [titleText, injectBadge]),
       btnClose
     ]),
-    el('div', { className: 'tw-ext-map-tabs' }, [tabWorld, tabRegion, tabScene])
+    el('div', { className: 'tw-ext-map-tabs' }, [tabWorld, tabRegion, tabBuilding, tabScene])
   ]);
 
   const chkFog = el('input', {
@@ -1542,7 +1831,7 @@ function mountMainOverlay() {
   const sidePanel = el('aside', { className: 'tw-ext-map-side' });
   const body = el('div', { className: 'tw-ext-map-body' }, [canvasWrap, sidePanel]);
 
-  const statusText = el('span', { textContent: '双指/滚轮缩放 · 拖空白平移 · 点节点查看与切换' });
+  const statusText = el('span', { textContent: '双指缩放 · 单指拖图 · 单击选中 · 双击进入下层或跨区' });
   const foot = el('div', { className: 'tw-ext-map-foot' }, [statusText]);
 
   const modal = el('div', { id: 'tw-ext-map-modal', role: 'document', 'aria-label': '2D 地图面板' }, [head, subbar, body, foot]);
@@ -1567,8 +1856,8 @@ function mountMainOverlay() {
   mountHost.appendChild(backdrop);
 
   Object.assign(refs, {
-    root: null, fab, fabBadge, backdrop, titleText, injectBadge, btnScan,
-    tabWorld, tabRegion, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
+    root: null, fab, backdrop, titleText, injectBadge, btnScan,
+    tabWorld, tabRegion, tabBuilding, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
   });
 
   bindFabDragAndClick(fab);
