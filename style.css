@@ -366,6 +366,23 @@ dialog#tw-ext-map-backdrop[hidden] {
   background: #245268;
 }
 
+.tw-ext-map-btn-undo,
+.tw-ext-map-btn-undo-inline {
+  background: #FFF4E2;
+  border-color: #D48A3B;
+  color: #8F4A0E;
+  font-weight: 700;
+}
+
+.tw-ext-map-btn-undo:hover,
+.tw-ext-map-btn-undo-inline:hover {
+  background: #FCE6C4;
+}
+
+.tw-ext-map-btn-undo[hidden] {
+  display: none !important;
+}
+
 .tw-ext-map-subbar {
   display: flex;
   align-items: center;

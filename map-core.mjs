@@ -1395,6 +1395,11 @@ const __twMapCoreScope = { MapAssets };
       return getBuildingsInDistrict(mapData, parent.key);
     }
 
+    // 纯世界图/AI 有机生长模式下，不强行塞入预制假建筑，留给 AI 或玩家手动按需创建
+    if (mapData.meta && mapData.meta.aiOrganic) {
+      return [];
+    }
+
     var assets = getAssets();
     var presetKey = (assets && typeof assets.detectDistrictPreset === 'function')
       ? assets.detectDistrictPreset(district)
@@ -1855,6 +1860,16 @@ const __twMapCoreScope = { MapAssets };
       svg.push('</g>');
     }
 
+    if (locs.length === 0) {
+      var cxE = Math.round(vb[0] + vb[2] / 2);
+      var cyE = Math.round(vb[1] + vb[3] / 2);
+      svg.push('<g class="map-empty-hint" pointer-events="none">');
+      svg.push('<rect x="' + (cxE - 230) + '" y="' + (cyE - 52) + '" width="460" height="104" rx="14" fill="#FFFDF9" opacity="0.94" stroke="#CBBCA4" stroke-width="1.5" stroke-dasharray="6,4"/>');
+      svg.push('<text x="' + cxE + '" y="' + (cyE - 12) + '" text-anchor="middle" font-size="15.5" font-weight="700" fill="#3D3831">' + escapeXml(region.name) + ' · 尚未展开细化片区</text>');
+      svg.push('<text x="' + cxE + '" y="' + (cyE + 15) + '" text-anchor="middle" font-size="12.5" fill="#6E6454">点击上方「更新地图」由 AI 随剧情自动长出地点，或点「编辑」手动新增</text>');
+      svg.push('</g>');
+    }
+
     svg.push('</svg>');
     return svg.join('');
   }
@@ -1938,7 +1953,16 @@ const __twMapCoreScope = { MapAssets };
 
     var district = findLocation(mapData, districtKey);
     if (!district) {
-      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620"><text x="500" y="310" text-anchor="middle" fill="#666">未选择片区</text></svg>';
+      var emptySvg = [];
+      emptySvg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.map(function (v) { return Number(v).toFixed(1); }).join(' ') + '" role="img" aria-label="建筑图（暂无片区）">');
+      emptySvg.push(renderGridAndCompass(vb, 1000, '建筑与楼层路线图 · 尚未选定片区'));
+      var ex0 = Math.round(vb[0] + vb[2] / 2), ey0 = Math.round(vb[1] + vb[3] / 2);
+      emptySvg.push('<g class="map-empty-hint" pointer-events="none">');
+      emptySvg.push('<rect x="' + (ex0 - 220) + '" y="' + (ey0 - 48) + '" width="440" height="96" rx="14" fill="#FFFDF9" opacity="0.94" stroke="#CBBCA4" stroke-width="1.5" stroke-dasharray="6,4"/>');
+      emptySvg.push('<text x="' + ex0 + '" y="' + (ey0 - 8) + '" text-anchor="middle" font-size="15" font-weight="700" fill="#3D3831">当前地区还没有细化片区与建筑</text>');
+      emptySvg.push('<text x="' + ex0 + '" y="' + (ey0 + 18) + '" text-anchor="middle" font-size="12.5" fill="#6E6454">点击「更新地图」由 AI 随剧情生成，或切回「地区图」手动新增</text>');
+      emptySvg.push('</g></svg>');
+      return emptySvg.join('');
     }
     var reg = findLocation(mapData, district.parent);
     var buildings = ensureBuildingsForDistrict(mapData, district.key);
@@ -2103,6 +2127,16 @@ const __twMapCoreScope = { MapAssets };
       svg.push('</g>');
     }
     svg.push('</g>');
+
+    if (buildings.length === 0) {
+      var bcx = Math.round(vb[0] + vb[2] / 2);
+      var bcy = Math.round(vb[1] + vb[3] / 2);
+      svg.push('<g class="map-empty-hint" pointer-events="none">');
+      svg.push('<rect x="' + (bcx - 225) + '" y="' + (bcy - 48) + '" width="450" height="96" rx="14" fill="#FFFDF9" opacity="0.94" stroke="#CBBCA4" stroke-width="1.5" stroke-dasharray="6,4"/>');
+      svg.push('<text x="' + bcx + '" y="' + (bcy - 8) + '" text-anchor="middle" font-size="15" font-weight="700" fill="#3D3831">' + escapeXml(district.name) + ' · 暂无细化建筑/楼层</text>');
+      svg.push('<text x="' + bcx + '" y="' + (bcy + 18) + '" text-anchor="middle" font-size="12.5" fill="#6E6454">随剧情推进 AI 会自动展开室内建筑，也可点「编辑」手动添加</text>');
+      svg.push('</g>');
+    }
 
     svg.push('</svg>');
     return svg.join('');
@@ -2479,7 +2513,20 @@ const __twMapCoreScope = { MapAssets };
   function renderSceneSvg(mapData, locationKey, uiState) {
     var state = uiState || {};
     var loc = findLocation(mapData, locationKey);
-    if (!loc) return renderWorldSvg(mapData, uiState);
+    if (!loc || loc.scale === 'world' || loc.scale === 'region') {
+      var vbEmpty = resolveViewBox(state.viewBox, [0, 0, 800, 520]);
+      var ex = Math.round(vbEmpty[0] + vbEmpty[2] / 2);
+      var ey = Math.round(vbEmpty[1] + vbEmpty[3] / 2);
+      var sEmpty = [];
+      sEmpty.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vbEmpty.map(function (v) { return Number(v).toFixed(1); }).join(' ') + '" role="img" aria-label="暂无具体场景平面">');
+      sEmpty.push(renderGridAndCompass(vbEmpty, 800, (loc ? loc.name + ' · ' : '') + '2D 场景平面图'));
+      sEmpty.push('<g class="map-empty-hint" pointer-events="none">');
+      sEmpty.push('<rect x="' + (ex - 215) + '" y="' + (ey - 48) + '" width="430" height="96" rx="14" fill="#FFFDF9" opacity="0.94" stroke="#CBBCA4" stroke-width="1.5" stroke-dasharray="6,4"/>');
+      sEmpty.push('<text x="' + ex + '" y="' + (ey - 8) + '" text-anchor="middle" font-size="14.5" font-weight="700" fill="#3D3831">尚未进入具体片区或建筑的室内平面</text>');
+      sEmpty.push('<text x="' + ex + '" y="' + (ey + 18) + '" text-anchor="middle" font-size="12" fill="#6E6454">点「更新地图」由 AI 随剧情自动生长，或切到地区/建筑图新建地点</text>');
+      sEmpty.push('</g></svg>');
+      return sEmpty.join('');
+    }
 
     var scene = (loc.sceneKey && mapData.scenes && mapData.scenes[loc.sceneKey]) || null;
     if (!scene) {
@@ -2761,6 +2808,9 @@ const __twMapCoreScope = { MapAssets };
   function findOpenPointNear(siblings, anchorPos) {
     var ax = (anchorPos && Number.isFinite(anchorPos[0])) ? anchorPos[0] : 500;
     var ay = (anchorPos && Number.isFinite(anchorPos[1])) ? anchorPos[1] : 310;
+    if (!siblings || siblings.length === 0) {
+      return [Math.round(ax), Math.round(ay)];
+    }
     for (var ring = 0; ring < 5; ring++) {
       var radius = 175 + ring * 85;
       var steps = 8 + ring * 4;
@@ -2841,13 +2891,63 @@ const __twMapCoreScope = { MapAssets };
       var briefText = f['简介'] || f['描述'] || f['brief'] || '';
       var roadName = f['路线'] || f['通道'] || f['road'] || '相连街巷';
 
-      var neighborLoc = findLocationByNameOrKey(mapData, connectToken, false) || playerLoc;
+      var safePlayerPlace = (playerLoc && playerLoc.scale !== 'world' && playerLoc.scale !== 'region') ? playerLoc : null;
+      var neighborLoc = findLocationByNameOrKey(mapData, connectToken, false) || safePlayerPlace;
       var explicitDistrict = districtToken ? findLocationByNameOrKey(mapData, districtToken, false) : null;
       var ownerAsRegion = findLocationByNameOrKey(mapData, regionToken, 'only');
       var ownerAsDistrict = !ownerAsRegion && regionToken ? findLocationByNameOrKey(mapData, regionToken, false) : null;
+
+      // 若 AI 声明了「所属: 地区 + 片区: 新片区名」但该片区尚不存在（纯世界图起步常见），先自动生长出第 2 层片区
+      if (!explicitDistrict && districtToken && districtToken !== locName && districtToken !== regionToken) {
+        var distHostReg = ownerAsRegion
+          || (playerLoc && playerLoc.scale === 'region' ? playerLoc : null)
+          || (safePlayerPlace && findLocation(mapData, safePlayerPlace.parent))
+          || regions[0];
+        if (distHostReg && distHostReg.scale !== 'region' && distHostReg.parent) {
+          var maybeReg = findLocation(mapData, distHostReg.parent);
+          if (maybeReg && maybeReg.scale === 'region') distHostReg = maybeReg;
+        }
+        if (distHostReg && distHostReg.scale === 'region') {
+          var distSibs = getLocationsInRegion(mapData, distHostReg.key);
+          var distAnchor = (distSibs[0] && distSibs[0].position) ? distSibs[0].position : [500, 310];
+          var distPos = findOpenPointNear(distSibs, distAnchor);
+          var distKey = 'loc_auto_dist_' + hashSeed(distHostReg.key + ':' + districtToken).toString(36);
+          explicitDistrict = {
+            key: distKey,
+            name: districtToken,
+            scale: 'district',
+            status: 'visited',
+            parent: distHostReg.key,
+            brief: districtToken + '（位于' + distHostReg.name + '，随剧情自动展开）。',
+            position: distPos,
+            terrain: distHostReg.terrain || 'urban'
+          };
+          mapData.atlas.locations.push(explicitDistrict);
+          var distScene = generateSceneForLocation(explicitDistrict, mapData, 'auto');
+          mapData.scenes = mapData.scenes || {};
+          mapData.scenes[distScene.key] = distScene;
+          explicitDistrict.sceneKey = distScene.key;
+          if (distSibs.length > 0) {
+            var prevDist = distSibs[distSibs.length - 1];
+            mapData.atlas.links.push({
+              id: 'link_auto_' + hashSeed(prevDist.key + ':' + explicitDistrict.key).toString(36),
+              from: prevDist.key,
+              to: explicitDistrict.key,
+              kind: 'road',
+              label: '市内干道',
+              bidirectional: true,
+              scope: 'region'
+            });
+          }
+          report.addedLocations.push(explicitDistrict);
+          report.changed = true;
+        }
+      }
+
       var targetReg = explicitDistrict || ownerAsDistrict || ownerAsRegion
         || (neighborLoc && findLocation(mapData, neighborLoc.parent))
-        || (playerLoc && findLocation(mapData, playerLoc.parent))
+        || (playerLoc && playerLoc.scale === 'region' ? playerLoc : null)
+        || (safePlayerPlace && findLocation(mapData, safePlayerPlace.parent))
         || regions[0];
 
       // 防止嵌套超过 4 层：若目标父节点本身已是片区下的建筑，则挂到它所属的片区里
