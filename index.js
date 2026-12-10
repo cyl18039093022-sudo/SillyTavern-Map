@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   auxModel: '',
   auxCachedModels: [],
   auxAutoTrigger: true,
+  auxAutoEveryTurns: 1,
   auxContextTurns: 2
 });
 
@@ -515,13 +516,15 @@ function getUnreadMapFloors() {
   // 若聊天被回删/切短导致游标大于当前最大楼层，自动回退
   const safeCursor = lastSynced > latestFloor ? -1 : lastSynced;
   const unreadMessages = all.filter(m => m.floor > safeCursor);
+  const unreadAiCount = unreadMessages.filter(m => !m.isUser).length;
   return {
     allMessages: all,
     totalCount: all.length,
     latestFloor,
     lastSyncedFloor: safeCursor,
     unreadMessages,
-    unreadCount: unreadMessages.length
+    unreadCount: unreadMessages.length,
+    unreadAiCount
   };
 }
 
@@ -545,12 +548,18 @@ function updateSyncButtonLabel() {
       ? '更新中…'
       : (unread.unreadCount > 0 ? `更新地图 (+${unread.unreadCount})` : '更新地图');
   }
-  if (refs.fabLabel && mapData) {
+  if (refs.fab && mapData) {
     const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
-    const suffix = unread.unreadCount > 0 && getSettings().updateMode === 'aux_api'
-      ? ` (+${unread.unreadCount})`
-      : '';
-    refs.fabLabel.textContent = '地图 · ' + (pLoc ? pLoc.name : '未定位') + suffix;
+    const tip = '地图 · ' + (pLoc ? pLoc.name : '未定位') + (unread.unreadCount > 0 ? `（待同步 ${unread.unreadCount} 楼）` : '');
+    refs.fab.title = tip;
+    refs.fab.setAttribute('aria-label', tip);
+  }
+  if (refs.fabBadge) {
+    const showBadge = unread.unreadCount > 0 && getSettings().updateMode === 'aux_api';
+    refs.fabBadge.hidden = !showBadge;
+    if (showBadge) {
+      refs.fabBadge.textContent = unread.unreadCount > 99 ? '99+' : String(unread.unreadCount);
+    }
   }
 }
 
@@ -711,8 +720,16 @@ function scanLatestMessageAndSync(force = false, allowAuxAuto = false) {
   updateSyncButtonLabel();
 
   if (settings.updateMode === 'aux_api') {
-    if (force || (allowAuxAuto && settings.auxAutoTrigger)) {
-      void runAuxApiMapUpdate(force);
+    if (force) {
+      void runAuxApiMapUpdate(true);
+      return;
+    }
+    if (allowAuxAuto && settings.auxAutoTrigger) {
+      const interval = Math.max(1, Math.min(5, Number(settings.auxAutoEveryTurns) || 1));
+      const unread = getUnreadMapFloors();
+      if (unread.unreadAiCount >= interval) {
+        void runAuxApiMapUpdate(false);
+      }
     }
     return;
   }
@@ -931,9 +948,14 @@ function renderSidePanel() {
     .filter(a => a && a.actorKey !== 'player' && pLoc && a.locationKey === pLoc.key)
     .map(a => a.displayName);
   const unreadInfo = getUnreadMapFloors();
+  const curSettings = getSettings();
+  const everyTurns = Math.max(1, Math.min(5, Number(curSettings.auxAutoEveryTurns) || 1));
+  const autoRuleTip = curSettings.updateMode === 'aux_api'
+    ? (curSettings.auxAutoTrigger ? `（每 ${everyTurns} 轮自动更）` : '（手动批量模式）')
+    : '';
   const cursorText = unreadInfo.lastSyncedFloor >= 0
-    ? `已同步至第 ${unreadInfo.lastSyncedFloor + 1} 楼${unreadInfo.unreadCount > 0 ? ` · 待同步 ${unreadInfo.unreadCount} 楼` : ' · 已最新'}`
-    : (unreadInfo.unreadCount > 0 ? `尚未同步 · 待同步 ${unreadInfo.unreadCount} 楼` : '等待剧情推进');
+    ? `已同步至第 ${unreadInfo.lastSyncedFloor + 1} 楼${unreadInfo.unreadCount > 0 ? ` · 待同步 ${unreadInfo.unreadAiCount} 轮/${unreadInfo.unreadCount} 楼` : ' · 已最新'}${autoRuleTip}`
+    : (unreadInfo.unreadCount > 0 ? `尚未同步 · 待同步 ${unreadInfo.unreadAiCount} 轮/${unreadInfo.unreadCount} 楼${autoRuleTip}` : '等待剧情推进');
 
   refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
     el('h3', { textContent: '当前所在：' + (pLoc ? pLoc.name : '未设定') }),
@@ -1111,8 +1133,8 @@ function positionFabSafely(resetToDefault = false) {
   const fab = refs.fab;
   if (!fab) return;
   const vp = getViewportMetrics();
-  const fw = fab.offsetWidth || 136;
-  const fh = fab.offsetHeight || 40;
+  const fw = fab.offsetWidth || 42;
+  const fh = fab.offsetHeight || 42;
   const maxL = Math.max(8, vp.width - fw - 8);
   const maxT = Math.max(52, vp.height - fh - 16);
 
@@ -1251,8 +1273,8 @@ function bindFabDragAndClick(fab) {
     }
     if (!st.moved) return;
     const vp = getViewportMetrics();
-    const nx = Math.max(8, Math.min(vp.width - (fab.offsetWidth || 130) - 8, st.left + dx));
-    const ny = Math.max(50, Math.min(vp.height - (fab.offsetHeight || 40) - 8, st.top + dy));
+    const nx = Math.max(8, Math.min(vp.width - (fab.offsetWidth || 42) - 8, st.left + dx));
+    const ny = Math.max(50, Math.min(vp.height - (fab.offsetHeight || 42) - 8, st.top + dy));
     fab.style.left = nx + 'px';
     fab.style.top = ny + 'px';
     fab.style.right = 'auto';
@@ -1434,14 +1456,14 @@ function mountMainOverlay() {
   document.getElementById('tw-ext-map-fab')?.remove();
   document.getElementById('tw-ext-map-backdrop')?.remove();
 
-  const fabDot = el('span', { id: 'tw-ext-map-fab-dot' });
-  const fabLabel = el('span', { id: 'tw-ext-map-fab-label', textContent: '地图' });
+  const fabIcon = el('span', { id: 'tw-ext-map-fab-icon', textContent: '图' });
+  const fabBadge = el('span', { id: 'tw-ext-map-fab-badge', hidden: true });
   const fab = el('button', {
     id: 'tw-ext-map-fab',
     type: 'button',
     'data-extension-id': MODULE_ID,
     'aria-label': '打开 2D 地图面板'
-  }, [fabDot, fabLabel]);
+  }, [fabIcon, fabBadge]);
 
   // 现代浏览器启用原生 Top-Layer popover="manual"，彻底摆脱 body 高度/overflow/z-index 截断
   if (typeof fab.showPopover === 'function') {
@@ -1545,7 +1567,7 @@ function mountMainOverlay() {
   mountHost.appendChild(backdrop);
 
   Object.assign(refs, {
-    root: null, fab, fabLabel, backdrop, titleText, injectBadge, btnScan,
+    root: null, fab, fabBadge, backdrop, titleText, injectBadge, btnScan,
     tabWorld, tabRegion, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
   });
 
@@ -1853,11 +1875,29 @@ function mountSettingsPanel() {
     }
   });
 
+  const intervalSelect = el('select', { id: 'tw-ext-map-aux-interval', className: 'text_pole tw-ext-map-select' }, [
+    el('option', { value: '1', textContent: '每 1 轮（每次 AI 回复后自动更新）' }),
+    el('option', { value: '2', textContent: '每 2 轮自动更新一次（省一半次数，推荐）' }),
+    el('option', { value: '3', textContent: '每 3 轮自动更新一次' }),
+    el('option', { value: '4', textContent: '每 4 轮自动更新一次' }),
+    el('option', { value: '5', textContent: '每 5 轮自动更新一次（最省额度）' })
+  ]);
+  intervalSelect.value = String(Math.max(1, Math.min(5, Number(settings.auxAutoEveryTurns) || 1)));
+  intervalSelect.disabled = settings.auxAutoTrigger === false;
+  intervalSelect.addEventListener('change', () => {
+    persistSettings({ auxAutoEveryTurns: Number(intervalSelect.value) });
+    renderAll();
+    notifyHost(`已设为每 ${intervalSelect.value} 轮自动打包更新一次地图。`, 'info');
+  });
+
   const chkAuxAuto = el('input', {
+    id: 'tw-ext-map-chk-aux-auto',
     type: 'checkbox',
     checked: settings.auxAutoTrigger !== false,
     onChange: e => {
       persistSettings({ auxAutoTrigger: e.target.checked });
+      intervalSelect.disabled = !e.target.checked;
+      renderAll();
     }
   });
 
@@ -1892,10 +1932,14 @@ function mountSettingsPanel() {
       auxStatusText
     ]),
     el('div', { className: 'tw-ext-map-set-row' }, [
-      el('label', { className: 'tw-ext-map-check' }, [chkAuxAuto, el('span', { textContent: '每轮回复完自动更新（关闭后改为手动点「更新地图」攒多楼一次同步，更省额度）' })])
+      el('label', { className: 'tw-ext-map-check' }, [chkAuxAuto, el('span', { textContent: '开启自动更新（关闭则仅手动点「更新地图」时触发）' })])
     ]),
-    el('div', { className: 'tw-ext-map-set-row' }, [
-      el('span', { style: 'font-size:12.5px;', textContent: '无未读楼层时重扫范围：' }),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '自动更新频率（攒够轮数合并请求一次，省额度不漏剧情）' }),
+      intervalSelect
+    ]),
+    el('div', { className: 'tw-ext-map-set-col' }, [
+      el('label', { textContent: '无未读楼层时重扫范围' }),
       turnsSelect
     ])
   ]);
