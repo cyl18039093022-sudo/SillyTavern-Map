@@ -656,7 +656,7 @@ const __twMapAssetsScope = {};
     { id: 'bureau_hangar', label: '特灾局地下整备库', mood: 'cool', keywords: ['整备库', '机库', '武装库', '装备库', '地下库'], suffixes: ['整备库', '机库', '装备库'] },
     { id: 'ferris_park', label: '海滨摩天轮公园', mood: 'warm', keywords: ['摩天轮', '游乐园', '海滨公园', '主题公园', '游乐场'], suffixes: ['摩天轮', '游乐园', '公园'] },
     { id: 'sea_bridge', label: '跨海大桥引桥', mood: 'cool', keywords: ['跨海大桥', '引桥', '高架桥', '大桥'], suffixes: ['大桥', '引桥', '高架桥'] },
-    { id: 'container_warehouse', label: '集装箱码头仓库', mood: 'neutral', keywords: ['集装箱', '货场', '码头仓库', '物流库', '旧河港仓库', '仓库'], suffixes: ['货场', '仓库'] },
+    { id: 'container_warehouse', label: '集装箱码头仓库 / 冷储库房', mood: 'neutral', keywords: ['集装箱', '货场', '码头仓库', '物流库', '旧河港仓库', '仓库', '冷库', '冷储', '冷藏', '仓储', '货仓', '库房', '号库', '物资库', '储藏'], suffixes: ['货场', '仓库', '冷库', '号库', '库房', '货仓', '仓储'] },
     { id: 'metro_platform', label: '地铁站台 / 快线车站', mood: 'neutral', keywords: ['地铁', '站台', '检票', '电车站', '巴士站', '新干线站', '快线', '快线站', '轻轨', '城轨', '高铁', '火车站', '列车', '月台', '候车', '站厅', '总站'], suffixes: ['站台', '地铁站', '电车站', '快线站', '轻轨站', '高铁站', '火车站', '巴士站', '车站', '总站', '线站', '月台'] },
 
     // 七、海边与海岸设施
@@ -1271,7 +1271,7 @@ const __twMapAssetsScope = {};
     if (/摩天轮|游乐园/.test(n)) return 'ferris_wheel';
     if (/沙滩|浴场|海之家|阳光海岸|海滨公园/.test(n)) return 'beach_umbrella';
     if (/灯塔|悬崖观景|跨海大桥|引桥|休息站/.test(n)) return 'lighthouse_bridge';
-    if (/渔港|游艇|港区|码头|防波堤|栈道|集装箱|仓库/.test(n)) return 'harbor_marina';
+    if (/渔港|游艇|港区|码头|防波堤|栈道|集装箱|仓库|冷库|冷储|库房|号库|货仓|仓储/.test(n)) return 'harbor_marina';
     if (/钱汤|澡堂|温泉|风吕|旅馆/.test(n)) return 'onsen_bath';
     if (/神社|鸟居|社林|剑道|道场|枯山水|庭院/.test(n)) return 'shrine_dojo';
     if (/实验室|解析|整备库|观测站|观测穹顶|重工|厂房|烂尾楼|营地/.test(n)) return 'lab_hangar';

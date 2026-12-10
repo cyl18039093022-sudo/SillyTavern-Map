@@ -457,6 +457,7 @@ dialog#tw-ext-map-backdrop[hidden] {
   text-align: center;
   box-shadow: 0 4px 16px rgba(18, 24, 34, 0.24);
   pointer-events: none;
+  cursor: pointer;
   opacity: 0;
   transition: opacity 0.2s ease, transform 0.2s ease;
   word-break: break-word;
@@ -464,6 +465,7 @@ dialog#tw-ext-map-backdrop[hidden] {
 
 .tw-ext-map-toast.is-visible {
   opacity: 1;
+  pointer-events: auto;
   transform: translate(-50%, 0);
 }
 
@@ -571,6 +573,12 @@ dialog#tw-ext-map-backdrop[hidden] {
   border-color: #C84B31;
   background: #FDF1EE;
   color: #9E341E;
+}
+
+.tw-ext-map-chip.is-enemy {
+  border-color: #8B2E5A;
+  background: #FBF0F5;
+  color: #7A234C;
 }
 
 .tw-ext-map-btn-danger {
@@ -847,23 +855,28 @@ dialog#tw-ext-map-backdrop[hidden] {
   }
 
   .tw-ext-map-side.is-expanded {
-    max-height: 54dvh;
+    max-height: 60dvh;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 24px;
   }
 
   .tw-ext-map-mobile-bar {
+    position: sticky;
+    top: -8px;
+    z-index: 4;
+    background: #FFFDF9;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding-bottom: 6px;
+    padding: 4px 0 6px;
     border-bottom: 1px dashed #DDD3C2;
     margin-bottom: 6px;
   }
 
   .tw-ext-map-foot {
-    padding: 6px 10px;
-    font-size: 11.5px;
+    display: none;
   }
 }
 

@@ -508,10 +508,10 @@ const __twMapCoreScope = { MapAssets };
   function pickDirectionalDoors(location, mapData, neighbors, isIndoor) {
     var slots = isIndoor
       ? {
-          south: { x: 332, y: 422, w: 136, h: 30 },
-          north: { x: 332, y: 66,  w: 136, h: 30 },
-          west:  { x: 64,  y: 238, w: 132, h: 30 },
-          east:  { x: 604, y: 238, w: 132, h: 30 }
+          south: { x: 332, y: 454, w: 136, h: 30 },
+          north: { x: 332, y: 36,  w: 136, h: 30 },
+          west:  { x: 24,  y: 238, w: 132, h: 30 },
+          east:  { x: 644, y: 238, w: 132, h: 30 }
         }
       : {
           south: { x: 326, y: 452, w: 148, h: 30 },
@@ -1844,8 +1844,10 @@ const __twMapCoreScope = { MapAssets };
         if (!isP && isObscured) continue;
         var badgeY = py - 38 - ha * 22;
         var bw = Math.max(48, act.displayName.length * 12 + 20);
+    var isEnemy = act.faction === 'enemy';
+        var actorBg = isP ? '#C84B31' : (isEnemy ? '#8B2E5A' : '#2F6680');
         svg.push('<g class="actor-token">');
-        svg.push('<rect x="' + (px - bw / 2) + '" y="' + (badgeY - 10) + '" width="' + bw + '" height="20" rx="10" fill="' + (isP ? '#C84B31' : '#2F6680') + '" stroke="#FFFDF9" stroke-width="1.5"/>');
+        svg.push('<rect x="' + (px - bw / 2) + '" y="' + (badgeY - 10) + '" width="' + bw + '" height="20" rx="10" fill="' + actorBg + '" stroke="#FFFDF9" stroke-width="1.5"/>');
         svg.push('<text x="' + px + '" y="' + (badgeY + 4) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">' + escapeXml(act.displayName) + '</text>');
         svg.push('</g>');
       }
@@ -2090,8 +2092,10 @@ const __twMapCoreScope = { MapAssets };
         if (!isP && isObscured) continue;
         var badgeY = by - 38 - ha * 22;
         var bw = Math.max(48, (act.displayName || '人').length * 12 + 20);
+        var isEnemyB = act.faction === 'enemy';
+        var actorBgB = isP ? '#C84B31' : (isEnemyB ? '#8B2E5A' : '#2F6680');
         svg.push('<g class="actor-token">');
-        svg.push('<rect x="' + (bx - bw / 2) + '" y="' + (badgeY - 10) + '" width="' + bw + '" height="20" rx="10" fill="' + (isP ? '#C84B31' : '#2F6680') + '" stroke="#FFFDF9" stroke-width="1.5"/>');
+        svg.push('<rect x="' + (bx - bw / 2) + '" y="' + (badgeY - 10) + '" width="' + bw + '" height="20" rx="10" fill="' + actorBgB + '" stroke="#FFFDF9" stroke-width="1.5"/>');
         svg.push('<text x="' + bx + '" y="' + (badgeY + 4) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">' + escapeXml(act.displayName || '角色') + '</text>');
         svg.push('</g>');
       }
@@ -2623,8 +2627,10 @@ const __twMapCoreScope = { MapAssets };
       var ax = spawn[0] + (actors.length === 1 ? 0 : (a - (actors.length - 1) / 2) * 76);
       var ay = spawn[1];
       var badgeW = Math.max(46, act.displayName.length * 11.5 + 16);
+      var isEnemyS = act.faction === 'enemy';
+      var actorBgS = isP ? '#B84B36' : (isEnemyS ? '#8B2E5A' : '#32677E');
       svg.push('<g class="scene-actor-token" filter="url(#scene-shadow)">');
-      svg.push('<circle cx="' + ax + '" cy="' + ay + '" r="14" fill="' + (isP ? '#B84B36' : '#32677E') + '" stroke="#FAF8F3" stroke-width="2.2"/>');
+      svg.push('<circle cx="' + ax + '" cy="' + ay + '" r="14" fill="' + actorBgS + '" stroke="#FAF8F3" stroke-width="2.2"/>');
       svg.push('<text x="' + ax + '" y="' + (ay + 4.5) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">' + escapeXml(act.displayName.slice(0, 1)) + '</text>');
       svg.push('<rect x="' + (ax - badgeW / 2) + '" y="' + (ay + 17) + '" width="' + badgeW + '" height="18" rx="9" fill="#232830" opacity="0.92"/>');
       svg.push('<text x="' + ax + '" y="' + (ay + 29.5) + '" text-anchor="middle" font-size="10.8" font-weight="700" fill="#FAF7F0">' + escapeXml(act.displayName) + '</text>');
@@ -3071,18 +3077,31 @@ const __twMapCoreScope = { MapAssets };
       report.changed = true;
     }
 
-    // 4) 处理 <map_npc> 同步同伴或重要 NPC 位置（幂等，自动避开主角自身）
+    // 4) 处理 <map_npc> 群像全人物位置同步（支持友方/反派/中立阵营，上限扩至 60 人，自动避开玩家自身）
     var npcRegex = /<map_npc>([\s\S]*?)<\/map_npc>/gi;
     var npcMatch;
     while ((npcMatch = npcRegex.exec(body)) !== null) {
       var nf = parsePipeFields(npcMatch[1]);
       var npcName = (nf['角色'] || nf['人物'] || nf['名称'] || nf['npc'] || nf['name'] || nf._first || '').trim();
       var npcLocToken = (nf['地点'] || nf['位置'] || nf['location'] || '').trim();
+      var factionRaw = (nf['阵营'] || nf['立场'] || nf['身份'] || nf['faction'] || nf['side'] || '').trim().toLowerCase();
+      var npcFaction = /反派|敌对|敌方|黑方|恶役|boss|villain|enemy/.test(factionRaw)
+        ? 'enemy'
+        : (/中立|路人|neutral/.test(factionRaw) ? 'neutral' : 'ally');
       var pActorNow = ((mapData.atlas && mapData.atlas.actors) || []).filter(function (a) { return a && a.actorKey === 'player'; })[0];
       var pRealName = pActorNow && pActorNow.displayName ? String(pActorNow.displayName).trim() : '';
       if (!npcName || /^(?:主角|玩家|我|user|\{\{user\}\})$/i.test(npcName) || (pRealName && npcName === pRealName)) continue;
 
-      var npcTargetLoc = findLocationByNameOrKey(mapData, npcLocToken, false) || report.movedTo || playerLoc;
+      var npcTargetLoc = findLocationByNameOrKey(mapData, npcLocToken, false);
+      if (!npcTargetLoc && npcLocToken) {
+        // 若 AI 只写了地区名（如「东汐市」），自动落到该地区下第一个片区而非错塞进玩家房间
+        var matchedReg = findLocationByNameOrKey(mapData, npcLocToken, 'only');
+        if (matchedReg) {
+          var regSubs = getLocationsInRegion(mapData, matchedReg.key);
+          if (regSubs.length) npcTargetLoc = regSubs[0];
+        }
+      }
+      if (!npcTargetLoc) npcTargetLoc = report.movedTo || playerLoc;
       if (!npcTargetLoc || npcTargetLoc.scale === 'world' || npcTargetLoc.scale === 'region') continue;
 
       mapData.atlas.actors = mapData.atlas.actors || [];
@@ -3096,18 +3115,27 @@ const __twMapCoreScope = { MapAssets };
       }
 
       if (existingActor) {
+        var actorChanged = false;
         if (existingActor.locationKey !== npcTargetLoc.key) {
           existingActor.locationKey = npcTargetLoc.key;
-          report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, created: false });
+          actorChanged = true;
+        }
+        if (factionRaw && existingActor.faction !== npcFaction) {
+          existingActor.faction = npcFaction;
+          actorChanged = true;
+        }
+        if (actorChanged) {
+          report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, faction: existingActor.faction || 'ally', created: false });
           report.changed = true;
         }
-      } else if (mapData.atlas.actors.length < 24) {
+      } else if (mapData.atlas.actors.length < 60) {
         mapData.atlas.actors.push({
           actorKey: 'npc_auto_' + hashSeed(npcName).toString(36),
           displayName: npcName,
+          faction: npcFaction,
           locationKey: npcTargetLoc.key
         });
-        report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, created: true });
+        report.updatedNpcs.push({ name: npcName, locationName: npcTargetLoc.name, faction: npcFaction, created: true });
         report.changed = true;
       }
     }

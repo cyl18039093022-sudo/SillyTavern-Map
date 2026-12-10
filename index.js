@@ -161,7 +161,7 @@ function showModalToast(message, type = 'info', sticky = false) {
     modalToastTimer = setTimeout(() => {
       modalToastTimer = null;
       if (refs.toastBox) refs.toastBox.classList.remove('is-visible');
-    }, safeType === 'error' || safeType === 'warning' ? 6800 : 4600);
+    }, safeType === 'error' || safeType === 'warning' ? 5000 : 3200);
   }
 }
 
@@ -1598,8 +1598,17 @@ function renderSidePanel() {
     const jsonArea = el('textarea', { className: 'tw-ext-map-data-box', spellcheck: 'false' });
     jsonArea.value = JSON.stringify(mapData, null, 2);
 
-    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
-      el('h3', { textContent: '切换预设 / 生成新图（仅影响当前聊天）' }),
+    refs.sidePanel.insertBefore(el('div', { className: 'tw-ext-map-card tw-ext-map-card-accent' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:6px;' }, [
+        el('h3', { textContent: '切换预设 / 生成新图（仅影响当前聊天）' }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          style: 'min-height:26px;padding:2px 8px;font-size:11.5px;',
+          textContent: '收起',
+          onClick: () => { uiState.showDataDrawer = false; renderSidePanel(); }
+        })
+      ]),
       el('div', { className: 'tw-ext-map-form-row' }, [
         el('label', { textContent: '选择地图模板或预设' }),
         presetSelect
@@ -1632,9 +1641,9 @@ function renderSidePanel() {
           onClick: markLatestFloorSynced
         })
       ])
-    ]));
+    ]), refs.sidePanel.children[1] || null);
 
-    refs.sidePanel.appendChild(el('div', { className: 'tw-ext-map-card' }, [
+    refs.sidePanel.insertBefore(el('div', { className: 'tw-ext-map-card' }, [
       el('h3', { textContent: 'JSON 存档导入 / 导出（与本地制图台互通）' }),
       jsonArea,
       el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;' }, [
@@ -1654,6 +1663,7 @@ function renderSidePanel() {
               alignPointersToPlayer();
               fitCameraToContent('world');
               fitCameraToContent('region');
+              fitCameraToContent('building');
               fitCameraToContent('scene');
               saveMapStateForChat();
               renderAll();
@@ -1670,10 +1680,10 @@ function renderSidePanel() {
           onClick: resetFloorCursorForChat
         })
       ])
-    ]));
+    ]), refs.sidePanel.children[2] || null);
   }
 
-  // 5. 场景平面「重新绘制 / 切换蓝图」专属面板
+  // 5. 场景平面「重新绘制 / 切换蓝图」专属面板（置顶显示，绝不被底部遮挡裁切）
   if (uiState.showRedrawDrawer) {
     const targetSceneLoc = MapCore.findLocation(mapData, uiState.activeLocationKey || uiState.selectedKey || MapCore.getPlayerLocationKey(mapData));
     const curScene = targetSceneLoc && targetSceneLoc.sceneKey && mapData.scenes ? mapData.scenes[targetSceneLoc.sceneKey] : null;
@@ -1687,9 +1697,9 @@ function renderSidePanel() {
     const bpSearch = el('input', {
       type: 'text',
       className: 'tw-ext-map-input',
-      placeholder: '搜索蓝图（如：快线 / 车站 / 沙滩 / 咖啡 / 实验室 / 夜店）'
+      placeholder: '搜索蓝图（如：仓库 / 快线 / 沙滩 / 咖啡 / 实验室 / 夜店）'
     });
-    const bpSelect = el('select', { id: 'tw-ext-map-redraw-select', className: 'tw-ext-map-input' });
+    const bpSelect = el('select', { id: 'tw-ext-map-redraw-select', className: 'tw-ext-map-input', style: 'flex:1;min-width:0;' });
     const populateBps = kw => {
       const q = String(kw || '').trim().toLowerCase();
       const filtered = q ? allBps.filter(b => b.label.toLowerCase().includes(q) || b.id.toLowerCase().includes(q)) : allBps;
@@ -1706,23 +1716,13 @@ function renderSidePanel() {
 
     const chkKeepProps = el('input', { type: 'checkbox', checked: true });
 
-    refs.sidePanel.appendChild(el('div', { id: 'tw-ext-map-redraw-card', className: 'tw-ext-map-card' }, [
-      el('h3', { textContent: '重新绘制场景：' + (targetSceneLoc ? targetSceneLoc.name : '当前地点') }),
-      el('p', {
-        style: 'font-size:11.5px;color:#6E6454;',
-        textContent: '当前模板：' + (curBpInfo ? curBpInfo.label : (curScene?.blueprintId || '未生成'))
-      }),
-      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
-        el('button', {
-          id: 'tw-ext-map-btn-redraw-auto',
-          type: 'button',
-          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
-          textContent: '按最新规则智能重绘',
-          onClick: () => redrawSceneForCurrentLocation(null, chkKeepProps.checked)
-        }),
+    refs.sidePanel.insertBefore(el('div', { id: 'tw-ext-map-redraw-card', className: 'tw-ext-map-card tw-ext-map-card-accent' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:6px;' }, [
+        el('h3', { textContent: '重新绘制：' + (targetSceneLoc ? targetSceneLoc.name : '当前地点') }),
         el('button', {
           type: 'button',
           className: 'tw-ext-map-btn',
+          style: 'min-height:26px;padding:2px 8px;font-size:11.5px;',
           textContent: '收起',
           onClick: () => {
             uiState.showRedrawDrawer = false;
@@ -1730,28 +1730,42 @@ function renderSidePanel() {
           }
         })
       ]),
+      el('p', {
+        style: 'font-size:11.5px;color:#6E6454;margin-top:2px;',
+        textContent: '当前模板：' + (curBpInfo ? curBpInfo.label : (curScene?.blueprintId || '未生成'))
+      }),
       el('div', { className: 'tw-ext-map-form-row', style: 'margin-top:8px;' }, [
-        el('label', { textContent: '或手动从 60 套蓝图中挑选指定样式重绘：' }),
+        el('label', { textContent: '① 选定蓝图并立即重绘（共 60 套）：' }),
         bpSearch,
-        bpSelect
+        el('div', { style: 'display:flex;gap:6px;align-items:center;' }, [
+          bpSelect,
+          el('button', {
+            id: 'tw-ext-map-btn-redraw-apply',
+            type: 'button',
+            className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+            style: 'flex-shrink:0;',
+            textContent: '按所选重绘',
+            onClick: () => {
+              if (!bpSelect.value) return;
+              redrawSceneForCurrentLocation(bpSelect.value, chkKeepProps.checked);
+            }
+          })
+        ])
       ]),
-      el('label', { style: 'display:flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:#5A5043;' }, [
-        chkKeepProps,
-        el('span', { textContent: '重绘时保留剧情新增的特殊物件' })
-      ]),
-      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+      el('div', { style: 'margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;' }, [
         el('button', {
-          id: 'tw-ext-map-btn-redraw-apply',
+          id: 'tw-ext-map-btn-redraw-auto',
           type: 'button',
           className: 'tw-ext-map-btn tw-ext-map-btn-teal',
-          textContent: '按所选蓝图重绘',
-          onClick: () => {
-            if (!bpSelect.value) return;
-            redrawSceneForCurrentLocation(bpSelect.value, chkKeepProps.checked);
-          }
-        })
+          textContent: '② 按名称智能匹配重绘',
+          onClick: () => redrawSceneForCurrentLocation(null, chkKeepProps.checked)
+        }),
+        el('label', { style: 'display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:#5A5043;' }, [
+          chkKeepProps,
+          el('span', { textContent: '保留剧情物件' })
+        ])
       ])
-    ]));
+    ]), refs.sidePanel.children[1] || null);
   }
 
   // 6. 「查找与人物定位」面板（一键回自己 + 全部人物快跳 + 全局搜索地区/片区/建筑）
@@ -1761,10 +1775,11 @@ function renderSidePanel() {
     const actorChips = allActors.map(act => {
       const aLoc = MapCore.findLocation(mapData, act.locationKey);
       const isMe = act.actorKey === 'player';
+      const isEnemy = act.faction === 'enemy';
       return el('button', {
         type: 'button',
-        className: 'tw-ext-map-chip' + (isMe ? ' is-me' : ''),
-        textContent: `${act.displayName || pName}${aLoc ? ' · ' + aLoc.name : ''}`,
+        className: 'tw-ext-map-chip' + (isMe ? ' is-me' : (isEnemy ? ' is-enemy' : '')),
+        textContent: `${isEnemy ? '[反] ' : ''}${act.displayName || pName}${aLoc ? ' · ' + aLoc.name : ''}`,
         onClick: () => {
           if (aLoc) jumpToLocationKey(aLoc.key, false);
         }
@@ -2776,7 +2791,7 @@ function mountMainOverlay() {
       }
       renderSidePanel();
       if (uiState.showDataDrawer && refs.sidePanel) {
-        refs.sidePanel.scrollTop = refs.sidePanel.scrollHeight;
+        refs.sidePanel.scrollTop = 0;
       }
     }
   });
@@ -2797,7 +2812,20 @@ function mountMainOverlay() {
   ]);
 
   const svgHost = el('div', { className: 'tw-ext-map-svg-host' });
-  const toastBox = el('div', { id: 'tw-ext-map-toast', className: 'tw-ext-map-toast', role: 'status', 'aria-live': 'polite' });
+  const toastBox = el('div', {
+    id: 'tw-ext-map-toast',
+    className: 'tw-ext-map-toast',
+    role: 'status',
+    'aria-live': 'polite',
+    title: '点击立刻关闭提示',
+    onClick: () => {
+      if (modalToastTimer) {
+        clearTimeout(modalToastTimer);
+        modalToastTimer = null;
+      }
+      toastBox.classList.remove('is-visible');
+    }
+  });
   const editBanner = el('div', {
     id: 'tw-ext-map-edit-banner',
     className: 'tw-ext-map-edit-banner',
@@ -2820,7 +2848,7 @@ function mountMainOverlay() {
       }
       renderSidePanel();
       if (uiState.showRedrawDrawer && refs.sidePanel) {
-        refs.sidePanel.scrollTop = refs.sidePanel.scrollHeight;
+        refs.sidePanel.scrollTop = 0;
       }
     }
   });

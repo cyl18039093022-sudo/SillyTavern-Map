@@ -216,9 +216,10 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
 
   const npcList = actors.filter(a => a && a.actorKey !== 'player');
   if (npcList.length) {
-    mapLines.push('当前已登记 NPC 位置：' + npcList.slice(0, 14).map(a => {
+    mapLines.push('当前已登记全部群像人物位置：' + npcList.slice(0, 48).map(a => {
       const loc = MapCore.findLocation(mapData, a.locationKey);
-      return `${a.displayName}→${loc ? loc.name : '未知'}`;
+      const tag = a.faction === 'enemy' ? '[反派]' : (a.faction === 'neutral' ? '[中立]' : '');
+      return `${a.displayName}${tag}→${loc ? loc.name : '未知'}`;
     }).join('；'));
   }
 
@@ -261,11 +262,11 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
     '   <map_add>名称: 新地点或建筑名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境与状态说明</map_add>',
     '3. 若某场景新出现显著异变点、机关或关键物件，按需附带（样式写自然中文物件名即可，如深渊裂隙/魔法阵/警戒线/培养舱/遮阳伞/贩卖机/沙发/手术台）：',
     '   <map_prop>名称: 物件名 | 样式: 自然中文物件类型 | 位置: 中央/左上/右上/左下/右下 | 地点: 所在地点名</map_prop>',
-    `4. 若有明确名字的同伴或重要 NPC 在本段剧情中出现或移动到了某地点，按需附带（不要把「${playerName}」自己写成 map_npc）：`,
-    '   <map_npc>角色: 角色名 | 地点: 所在地点名</map_npc>',
+    `4. 【群像全人物追踪（严禁遗漏）】本故事为多视角群像流！凡是在本段剧情中出场、行动、战斗、对话或明确交代去向的「所有有名字角色」——包括全部魔法少女/友方同伴、特灾局成员、关键配角以及**所有反派/敌对人物**——无论是否与「${playerName}」同框，都必须逐一输出 <map_npc> 标签并标明阵营（友方/反派/中立），不要把「${playerName}」自己写成 map_npc；若某角色身处清单尚未收录的新地点，请先在上方补一行 <map_add> 再写 <map_npc>：`,
+    '   <map_npc>角色: 角色名 | 地点: 所在具体地点名 | 阵营: 友方/反派/中立</map_npc>',
     '5. 若某处地点发生了明显环境变化（如受损、封锁、异变降临），可按需更新其状态简介：',
     '   <map_note>地点: 地点名 | 简介: 更新后的简短环境状态</map_note>',
-    `6. 最后必须输出一行「${playerName}」在本段剧情结束时的最终所在位置：`,
+    `6. 最后输出一行「${playerName}」在本段剧情结束时的最终所在位置（即使「${playerName}」本段戏份很少未移动，也保持输出其原登记位置，同时照常把上方所有出场角色与反派的 <map_npc> 全部输出）：`,
     '   <map_pos>地点: 最终地点名</map_pos>',
     `7. 若「${playerName}」只是回忆、口头提及某地而未实际前往，保持原当前位置即可。`
   ].join('\n');
