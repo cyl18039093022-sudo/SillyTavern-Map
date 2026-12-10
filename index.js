@@ -1100,13 +1100,78 @@ function renderSidePanel() {
   }
 }
 
+function getViewportMetrics() {
+  const vv = window.visualViewport;
+  const w = Math.max(300, Math.round((vv && vv.width) || window.innerWidth || document.documentElement.clientWidth || 375));
+  const h = Math.max(360, Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 667));
+  return { width: w, height: h };
+}
+
+function positionFabSafely(resetToDefault = false) {
+  const fab = refs.fab;
+  if (!fab) return;
+  const vp = getViewportMetrics();
+  const fw = fab.offsetWidth || 136;
+  const fh = fab.offsetHeight || 40;
+  const maxL = Math.max(8, vp.width - fw - 8);
+  const maxT = Math.max(52, vp.height - fh - 16);
+
+  if (resetToDefault || !fab.dataset.twPositioned) {
+    const defLeft = Math.max(8, vp.width - fw - 10);
+    const defTop = Math.max(64, Math.min(maxT, Math.round(vp.height * 0.72)));
+    fab.style.left = defLeft + 'px';
+    fab.style.top = defTop + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+    fab.dataset.twPositioned = '1';
+  } else {
+    const curL = parseFloat(fab.style.left);
+    const curT = parseFloat(fab.style.top);
+    const nextL = Number.isFinite(curL) ? Math.max(8, Math.min(maxL, curL)) : maxL;
+    const nextT = Number.isFinite(curT) ? Math.max(52, Math.min(maxT, curT)) : Math.round(vp.height * 0.72);
+    fab.style.left = nextL + 'px';
+    fab.style.top = nextT + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+  }
+}
+
+function syncFabVisibility() {
+  const fab = refs.fab;
+  if (!fab) return;
+  const settings = getSettings();
+  const shouldShow = Boolean(settings.enabled && settings.showFab);
+  const supportsPopover = typeof fab.showPopover === 'function' && fab.hasAttribute('popover');
+
+  if (shouldShow) {
+    fab.hidden = false;
+    if (supportsPopover) {
+      try {
+        if (!fab.matches(':popover-open')) fab.showPopover();
+      } catch {}
+    }
+    positionFabSafely(false);
+  } else {
+    if (supportsPopover) {
+      try {
+        if (fab.matches(':popover-open')) fab.hidePopover();
+      } catch {}
+    }
+    fab.hidden = true;
+  }
+}
+
+function syncDialogViewportSize() {
+  const dlg = refs.backdrop;
+  if (!dlg || !uiState.open) return;
+  const vp = getViewportMetrics();
+  dlg.style.width = vp.width + 'px';
+  dlg.style.height = vp.height + 'px';
+}
+
 function renderAll() {
   if (!mapData) return;
-  const settings = getSettings();
 
-  if (refs.fab) {
-    refs.fab.hidden = !(settings.enabled && settings.showFab);
-  }
   if (refs.titleText) {
     refs.titleText.textContent = (mapData.meta && mapData.meta.title) || '2D 地图';
   }
@@ -1117,8 +1182,10 @@ function renderAll() {
   updateZoomText();
   updateInjectBadge();
   updateSyncButtonLabel();
+  syncFabVisibility();
 
   if (uiState.open) {
+    syncDialogViewportSize();
     renderCanvas();
     renderSidePanel();
   }
@@ -1127,7 +1194,20 @@ function renderAll() {
 function openDrawer() {
   if (!mapData) loadMapStateForChat();
   uiState.open = true;
-  if (refs.backdrop) refs.backdrop.hidden = false;
+  const dlg = refs.backdrop;
+  if (dlg) {
+    dlg.hidden = false;
+    syncDialogViewportSize();
+    if (typeof dlg.showModal === 'function') {
+      try {
+        if (!dlg.open) dlg.showModal();
+      } catch {
+        dlg.setAttribute('open', '');
+      }
+    } else {
+      dlg.setAttribute('open', '');
+    }
+  }
   fitCameraToContent(uiState.viewLayer);
   renderAll();
   refs.btnClose?.focus();
@@ -1135,8 +1215,16 @@ function openDrawer() {
 
 function closeDrawer() {
   uiState.open = false;
-  if (refs.backdrop) refs.backdrop.hidden = true;
-  if (refs.fab && !refs.fab.hidden) refs.fab.focus();
+  const dlg = refs.backdrop;
+  if (dlg) {
+    if (typeof dlg.close === 'function' && dlg.open) {
+      try { dlg.close(); } catch {}
+    }
+    dlg.removeAttribute('open');
+    dlg.hidden = true;
+  }
+  // 弹窗关闭后确保顶层悬浮球仍保持显示并落在安全像素坐标内
+  syncFabVisibility();
 }
 
 function toggleDrawer() {
@@ -1162,12 +1250,14 @@ function bindFabDragAndClick(fab) {
       fab.classList.add('is-dragging');
     }
     if (!st.moved) return;
-    const nx = Math.max(8, Math.min(window.innerWidth - fab.offsetWidth - 8, st.left + dx));
-    const ny = Math.max(8, Math.min(window.innerHeight - fab.offsetHeight - 8, st.top + dy));
+    const vp = getViewportMetrics();
+    const nx = Math.max(8, Math.min(vp.width - (fab.offsetWidth || 130) - 8, st.left + dx));
+    const ny = Math.max(50, Math.min(vp.height - (fab.offsetHeight || 40) - 8, st.top + dy));
     fab.style.left = nx + 'px';
     fab.style.top = ny + 'px';
     fab.style.right = 'auto';
     fab.style.bottom = 'auto';
+    fab.dataset.twPositioned = '1';
   });
   const endFab = e => {
     if (!st || e.pointerId !== st.id) return;
@@ -1176,10 +1266,11 @@ function bindFabDragAndClick(fab) {
     fab.classList.remove('is-dragging');
     try { fab.releasePointerCapture(e.pointerId); } catch {}
     if (wasMoved) {
+      const vp = getViewportMetrics();
       const r = fab.getBoundingClientRect();
-      const snapLeft = (r.left + r.width / 2) < window.innerWidth / 2
+      const snapLeft = (r.left + r.width / 2) < vp.width / 2
         ? 8
-        : Math.max(8, window.innerWidth - r.width - 8);
+        : Math.max(8, vp.width - r.width - 8);
       fab.style.left = snapLeft + 'px';
     } else {
       toggleDrawer();
@@ -1340,14 +1431,22 @@ function bindCanvasInteractions(svgHost) {
 
 function mountMainOverlay() {
   document.getElementById('tw-ext-map-root')?.remove();
+  document.getElementById('tw-ext-map-fab')?.remove();
+  document.getElementById('tw-ext-map-backdrop')?.remove();
 
   const fabDot = el('span', { id: 'tw-ext-map-fab-dot' });
   const fabLabel = el('span', { id: 'tw-ext-map-fab-label', textContent: '地图' });
   const fab = el('button', {
     id: 'tw-ext-map-fab',
     type: 'button',
+    'data-extension-id': MODULE_ID,
     'aria-label': '打开 2D 地图面板'
   }, [fabDot, fabLabel]);
+
+  // 现代浏览器启用原生 Top-Layer popover="manual"，彻底摆脱 body 高度/overflow/z-index 截断
+  if (typeof fab.showPopover === 'function') {
+    fab.setAttribute('popover', 'manual');
+  }
 
   const tabWorld = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '世界图', onClick: () => { uiState.viewLayer = 'world'; fitCameraToContent('world'); renderAll(); } });
   const tabRegion = el('button', { type: 'button', className: 'tw-ext-map-btn', textContent: '地区图', onClick: () => { uiState.viewLayer = 'region'; fitCameraToContent('region'); renderAll(); } });
@@ -1424,17 +1523,29 @@ function mountMainOverlay() {
   const statusText = el('span', { textContent: '双指/滚轮缩放 · 拖空白平移 · 点节点查看与切换' });
   const foot = el('div', { className: 'tw-ext-map-foot' }, [statusText]);
 
-  const modal = el('div', { id: 'tw-ext-map-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '2D 地图面板' }, [head, subbar, body, foot]);
-  const backdrop = el('div', { id: 'tw-ext-map-backdrop', hidden: true }, [modal]);
+  const modal = el('div', { id: 'tw-ext-map-modal', role: 'document', 'aria-label': '2D 地图面板' }, [head, subbar, body, foot]);
+  const backdrop = el('dialog', {
+    id: 'tw-ext-map-backdrop',
+    'data-extension-id': MODULE_ID,
+    'aria-label': '2D 地图弹窗',
+    hidden: true
+  }, [modal]);
+
   backdrop.addEventListener('click', e => {
     if (e.target === backdrop) closeDrawer();
   });
+  backdrop.addEventListener('cancel', e => {
+    e.preventDefault();
+    closeDrawer();
+  });
 
-  const root = el('div', { id: 'tw-ext-map-root', 'data-extension-id': MODULE_ID }, [fab, backdrop]);
-  document.body.appendChild(root);
+  // 直接挂载到 document.documentElement（<html>），避开 SillyTavern 手机端 body 固定 44px / transform 陷阱
+  const mountHost = document.documentElement || document.body;
+  mountHost.appendChild(fab);
+  mountHost.appendChild(backdrop);
 
   Object.assign(refs, {
-    root, fab, fabLabel, backdrop, titleText, injectBadge, btnScan,
+    root: null, fab, fabLabel, backdrop, titleText, injectBadge, btnScan,
     tabWorld, tabRegion, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
   });
 
@@ -1457,14 +1568,8 @@ function mountMainOverlay() {
       const kbOpen = isTyping && vv.height < window.innerHeight * 0.72;
       refs.fab.classList.toggle('is-kb-hidden', kbOpen);
     }
-    if (refs.fab && refs.fab.style.left) {
-      const curLeft = parseFloat(refs.fab.style.left) || 8;
-      const curTop = parseFloat(refs.fab.style.top) || 80;
-      const maxL = Math.max(8, window.innerWidth - refs.fab.offsetWidth - 8);
-      const maxT = Math.max(8, window.innerHeight - refs.fab.offsetHeight - 8);
-      refs.fab.style.left = Math.max(8, Math.min(maxL, curLeft)) + 'px';
-      refs.fab.style.top = Math.max(8, Math.min(maxT, curTop)) + 'px';
-    }
+    positionFabSafely(false);
+    syncDialogViewportSize();
   };
   const onFocusChange = () => {
     setTimeout(onViewportResize, 80);
@@ -1481,6 +1586,8 @@ function mountMainOverlay() {
     window.visualViewport.addEventListener('resize', onViewportResize);
     domCleanups.push(() => window.visualViewport.removeEventListener('resize', onViewportResize));
   }
+  syncFabVisibility();
+  requestAnimationFrame(() => positionFabSafely(true));
 }
 
 function mountSettingsPanel() {
@@ -1987,6 +2094,18 @@ export function onDisable() {
   if (typeof document !== 'undefined') {
     document.body?.classList.remove('tw-ext-map-hide-tags');
   }
+  try {
+    if (refs.backdrop && typeof refs.backdrop.close === 'function' && refs.backdrop.open) {
+      refs.backdrop.close();
+    }
+  } catch {}
+  try {
+    if (refs.fab && typeof refs.fab.hidePopover === 'function' && refs.fab.matches(':popover-open')) {
+      refs.fab.hidePopover();
+    }
+  } catch {}
+  refs.fab?.remove();
+  refs.backdrop?.remove();
   refs.root?.remove();
   refs.settingsWrapper?.remove();
   refs.wandItem?.remove();
