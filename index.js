@@ -117,7 +117,26 @@ function persistSettings(patch) {
   return settings;
 }
 
-function notifyHost(message, type = 'info') {
+let modalToastTimer = null;
+
+function showModalToast(message, type = 'info', sticky = false) {
+  if (!refs.toastBox) return;
+  if (modalToastTimer) {
+    clearTimeout(modalToastTimer);
+    modalToastTimer = null;
+  }
+  const safeType = /^(info|success|warning|error)$/.test(type) ? type : 'info';
+  refs.toastBox.textContent = String(message || '');
+  refs.toastBox.className = `tw-ext-map-toast is-${safeType} is-visible`;
+  if (!sticky) {
+    modalToastTimer = setTimeout(() => {
+      modalToastTimer = null;
+      if (refs.toastBox) refs.toastBox.classList.remove('is-visible');
+    }, safeType === 'error' || safeType === 'warning' ? 6800 : 4600);
+  }
+}
+
+function notifyHost(message, type = 'info', sticky = false) {
   try {
     const t = globalThis.toastr;
     if (t && typeof t[type] === 'function') {
@@ -127,6 +146,7 @@ function notifyHost(message, type = 'info') {
   if (refs.statusText) {
     refs.statusText.textContent = message;
   }
+  showModalToast(message, type, sticky);
 }
 
 function el(tag, attrs, children) {
@@ -537,6 +557,9 @@ function updateSyncButtonLabel() {
     refs.btnScan.disabled = auxInFlight;
     if (auxInFlight) {
       refs.btnScan.textContent = '更新中…';
+    } else if (unread.unreadCount > MAX_FLOORS_PER_BATCH) {
+      refs.btnScan.textContent = '更新(追最新)';
+      refs.btnScan.title = `共有 ${unread.unreadCount} 楼未同步，点击直接同步最新 ${MAX_FLOORS_PER_BATCH} 楼并推进到最新进度`;
     } else if (unread.unreadCount > 0) {
       refs.btnScan.textContent = `更新(+${unread.unreadCount})`;
       refs.btnScan.title = `一键批量同步未读的 ${unread.unreadCount} 条剧情楼层`;
@@ -549,7 +572,9 @@ function updateSyncButtonLabel() {
     refs.settingsUpdateBtn.disabled = auxInFlight;
     refs.settingsUpdateBtn.textContent = auxInFlight
       ? '更新中…'
-      : (unread.unreadCount > 0 ? `更新地图 (+${unread.unreadCount})` : '更新地图');
+      : (unread.unreadCount > MAX_FLOORS_PER_BATCH
+        ? `同步最新 ${MAX_FLOORS_PER_BATCH} 楼`
+        : (unread.unreadCount > 0 ? `更新地图 (+${unread.unreadCount})` : '更新地图'));
   }
   if (refs.fab && mapData) {
     const pLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
@@ -627,8 +652,19 @@ function applyTagTextToMap(rawTagText, sourceLabel, force, syncNote = '') {
     if (report.warnings.length > 0) {
       notifyHost(report.warnings[0], 'warning');
     } else {
+      const strippedDiag = MapCore.stripThinkingBlocks(rawTagText || '');
+      const cleanBody = String((strippedDiag && strippedDiag.cleaned) || '').trim();
+      const hasAnyTag = /<map_(?:pos|add|prop|npc|note)>/i.test(cleanBody);
       const prefix = sourceLabel ? `[${sourceLabel}] ` : '';
-      notifyHost(`${prefix}${syncNote ? syncNote + ' · ' : ''}解析完成，地图暂无新变化。`, 'info');
+      if (!cleanBody) {
+        notifyHost(`${prefix}副模型返回为空（或仅含思考草稿），未改动地图；可重试或检查模型额度。`, 'warning');
+      } else if (!hasAnyTag) {
+        const preview = cleanBody.replace(/\s+/g, ' ').slice(0, 42);
+        notifyHost(`${prefix}未检测到地图标签，回复开头：「${preview}」`, 'warning');
+      } else {
+        const curLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
+        notifyHost(`${prefix}${syncNote ? syncNote + ' · ' : ''}主角仍在「${curLoc ? curLoc.name : '当前位置'}」，地图已是最新。`, 'success');
+      }
     }
   }
   return false;
@@ -654,23 +690,26 @@ async function runAuxApiMapUpdate(force = false) {
   }
 
   if (auxInFlight) {
-    if (force) notifyHost('副 API 正在更新地图，请稍候片刻…', 'info');
+    if (force) notifyHost('副 API 正在更新地图，请稍候片刻…', 'info', true);
     return;
   }
 
-  // 决定本次批次：有未读楼层时批量打包（每次最多 16 楼防单次超长）；无未读但用户手动点更新时重扫最近 N 条
+  // 智能批次：老聊天积压超过 16 楼时直接读取最新 16 楼一步追齐，告别从第 1 楼点十几次
   let batch = [];
-  let remainingAfterBatch = 0;
-  if (unread.unreadCount > 0) {
-    batch = unread.unreadMessages.slice(0, MAX_FLOORS_PER_BATCH);
-    remainingAfterBatch = unread.unreadCount - batch.length;
+  let skippedOlderCount = 0;
+  if (unread.unreadCount > MAX_FLOORS_PER_BATCH) {
+    batch = unread.unreadMessages.slice(-MAX_FLOORS_PER_BATCH);
+    skippedOlderCount = unread.unreadCount - batch.length;
+  } else if (unread.unreadCount > 0) {
+    batch = unread.unreadMessages.slice();
   } else {
     const turns = Math.max(1, Math.min(6, Number(settings.auxContextTurns) || 2));
     batch = readRecentChatMessages(turns);
   }
 
+  const batchFirstFloor = batch[0].floor;
   const batchLastFloor = batch[batch.length - 1].floor;
-  const sig = `${getCurrentChatId()}:${batch[0].floor}-${batchLastFloor}:${batch.map(b => b.text.length).join(',')}`;
+  const sig = `${getCurrentChatId()}:${batchFirstFloor}-${batchLastFloor}:${batch.map(b => b.text.length).join(',')}`;
   if (!force && sig === lastAuxProcessedSig) return;
 
   lastAuxProcessedSig = sig;
@@ -679,7 +718,9 @@ async function runAuxApiMapUpdate(force = false) {
   updateInjectBadge();
   updateSyncButtonLabel();
   if (force) {
-    notifyHost(`正在用副模型「${settings.auxModel}」批量整理 ${batch.length} 楼剧情…`, 'info');
+    const rangeTip = `第 ${batchFirstFloor + 1}～${batchLastFloor + 1} 楼`;
+    const skipTip = skippedOlderCount > 0 ? `（直追最新，跳过更早 ${skippedOlderCount} 楼）` : '';
+    notifyHost(`正在用「${settings.auxModel}」分析 ${rangeTip}${skipTip}…`, 'info', true);
   }
 
   try {
@@ -694,9 +735,10 @@ async function runAuxApiMapUpdate(force = false) {
       signal: activeAuxController.signal
     });
     setLastSyncedFloor(batchLastFloor);
-    const syncNote = remainingAfterBatch > 0
-      ? `已同步至第 ${batchLastFloor + 1} 楼（剩 ${remainingAfterBatch} 楼可继续点更新）`
-      : `已同步至第 ${batchLastFloor + 1} 楼`;
+    const lenWarn = (res.finishReason && /length|max_tokens/i.test(res.finishReason)) ? '（输出触及上限）' : '';
+    const syncNote = skippedOlderCount > 0
+      ? `已直追至第 ${batchLastFloor + 1} 楼（同步最新 ${batch.length} 楼）${lenWarn}`
+      : `已同步至第 ${batchLastFloor + 1} 楼${lenWarn}`;
     const changed = applyTagTextToMap(res.rawText, `副API · ${(res.elapsedMs / 1000).toFixed(1)}s`, force, syncNote);
     if (!changed) {
       saveMapStateForChat();
@@ -765,15 +807,32 @@ function scanLatestMessageAndSync(force = false, allowAuxAuto = false) {
   applyTagTextToMap(msg.text, '', true);
 }
 
-function resetFloorCursorForChat() {
+function markLatestFloorSynced() {
   if (!mapData) loadMapStateForChat();
-  setLastSyncedFloor(-1);
+  const unread = getUnreadMapFloors();
+  if (unread.latestFloor < 0) {
+    notifyHost('当前聊天还没有楼层可标记。', 'info');
+    return;
+  }
+  setLastSyncedFloor(unread.latestFloor);
   lastProcessedSig = '';
   lastAuxProcessedSig = '';
   saveMapStateForChat();
   renderAll();
+  notifyHost(`已跳过旧楼并对齐至第 ${unread.latestFloor + 1} 楼（已最新，不耗副模型额度）。`, 'success');
+}
+
+function resetFloorCursorForChat() {
+  if (!mapData) loadMapStateForChat();
   const unread = getUnreadMapFloors();
-  notifyHost(`已重置当前聊天楼层游标，共有 ${unread.unreadCount} 楼待同步，点击「更新地图」即可补扫！`, 'info');
+  const backFloor = unread.latestFloor >= 0 ? Math.max(-1, unread.latestFloor - MAX_FLOORS_PER_BATCH) : -1;
+  setLastSyncedFloor(backFloor);
+  lastProcessedSig = '';
+  lastAuxProcessedSig = '';
+  saveMapStateForChat();
+  renderAll();
+  const after = getUnreadMapFloors();
+  notifyHost(`已回退游标，准备重扫最近 ${after.unreadCount} 楼剧情，点击「更新地图」即可同步！`, 'info');
 }
 
 function scheduleScan(allowAuxAuto = false) {
@@ -1146,11 +1205,18 @@ function renderSidePanel() {
             alignPointersToPlayer();
             fitCameraToContent('world');
             fitCameraToContent('region');
+            fitCameraToContent('building');
             fitCameraToContent('scene');
             saveMapStateForChat();
             renderAll();
             notifyHost('已为当前聊天切换新地图并更新自动注入提示词！', 'success');
           }
+        }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          textContent: '跳过旧楼(标最新)',
+          onClick: markLatestFloorSynced
         })
       ])
     ]));
@@ -1827,7 +1893,8 @@ function mountMainOverlay() {
   ]);
 
   const svgHost = el('div', { className: 'tw-ext-map-svg-host' });
-  const canvasWrap = el('div', { className: 'tw-ext-map-canvas-wrap' }, [svgHost]);
+  const toastBox = el('div', { id: 'tw-ext-map-toast', className: 'tw-ext-map-toast', role: 'status', 'aria-live': 'polite' });
+  const canvasWrap = el('div', { className: 'tw-ext-map-canvas-wrap' }, [svgHost, toastBox]);
   const sidePanel = el('aside', { className: 'tw-ext-map-side' });
   const body = el('div', { className: 'tw-ext-map-body' }, [canvasWrap, sidePanel]);
 
@@ -1857,7 +1924,7 @@ function mountMainOverlay() {
 
   Object.assign(refs, {
     root: null, fab, backdrop, titleText, injectBadge, btnScan,
-    tabWorld, tabRegion, tabBuilding, tabScene, btnZoomPct, svgHost, sidePanel, statusText, btnClose
+    tabWorld, tabRegion, tabBuilding, tabScene, btnZoomPct, svgHost, toastBox, sidePanel, statusText, btnClose
   });
 
   bindFabDragAndClick(fab);
@@ -2289,7 +2356,8 @@ function mountSettingsPanel() {
     el('div', { className: 'tw-ext-map-set-actions' }, [
       el('button', { type: 'button', className: 'menu_button', textContent: '打开 2D 地图', onClick: openDrawer }),
       settingsUpdateBtn,
-      el('button', { id: 'tw-ext-map-settings-reset-cursor', type: 'button', className: 'menu_button', textContent: '重置游标', onClick: resetFloorCursorForChat })
+      el('button', { id: 'tw-ext-map-settings-skip-old', type: 'button', className: 'menu_button', textContent: '跳过旧楼(标最新)', onClick: markLatestFloorSynced }),
+      el('button', { id: 'tw-ext-map-settings-reset-cursor', type: 'button', className: 'menu_button', textContent: '重扫最近16楼', onClick: resetFloorCursorForChat })
     ]),
     el('p', {
       className: 'tw-ext-map-set-hint',
@@ -2413,6 +2481,10 @@ export function onDisable() {
   if (scanTimer) {
     clearTimeout(scanTimer);
     scanTimer = null;
+  }
+  if (modalToastTimer) {
+    clearTimeout(modalToastTimer);
+    modalToastTimer = null;
   }
   if (chatObserver) {
     chatObserver.disconnect();

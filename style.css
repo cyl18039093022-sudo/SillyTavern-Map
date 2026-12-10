@@ -441,6 +441,56 @@ dialog#tw-ext-map-backdrop[hidden] {
   display: block;
 }
 
+/* 弹窗内部专属顶部状态 Toast（在 <dialog> Top Layer 内部渲染，绝不被遮挡） */
+.tw-ext-map-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translate(-50%, -10px);
+  z-index: 30;
+  max-width: min(92%, 440px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 4px 16px rgba(18, 24, 34, 0.24);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  word-break: break-word;
+}
+
+.tw-ext-map-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.tw-ext-map-toast.is-info {
+  background: rgba(31, 76, 97, 0.94);
+  color: #F4F9FB;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+}
+
+.tw-ext-map-toast.is-success {
+  background: rgba(36, 98, 59, 0.94);
+  color: #F2FBF5;
+  border: 1px solid rgba(134, 239, 172, 0.45);
+}
+
+.tw-ext-map-toast.is-warning {
+  background: rgba(154, 92, 22, 0.95);
+  color: #FFF9EE;
+  border: 1px solid rgba(253, 224, 71, 0.45);
+}
+
+.tw-ext-map-toast.is-error {
+  background: rgba(168, 42, 32, 0.96);
+  color: #FFF5F5;
+  border: 1px solid rgba(252, 165, 165, 0.5);
+}
+
 .tw-ext-map-side {
   border-left: 1px solid #D4C8B4;
   background: #FFFDF9;

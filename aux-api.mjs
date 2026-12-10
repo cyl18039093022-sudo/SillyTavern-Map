@@ -252,6 +252,7 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
     '你是 2D 角色卡地图的静默后台增量状态整理员。',
     '你的唯一任务是阅读「当前地图状态」和「新增未读剧情楼层」，按时间顺序提炼出最终的地点新增、场景变化、人物位置与主角最终落点，并只输出标准地图标签。',
     '严格规则：',
+    '0. 若你是思考模型，请把思考过程控制在两三句以内，立刻输出标准标签行，不要长篇推演。',
     '1. 绝对不要续写剧情、不要解释分析，只输出标签行。',
     '2. 只有当这段剧情里真正踏入了现有地理清单尚未收录的新片区或新建筑时，才输出新建标签（直接写自然的中文建筑/地点名与一句话简介即可，不必记素材编号，本地引擎会自动匹配 60 套场景模板与异变/夜景叠层；具体建筑请填「片区: 所属片区名」）：',
     '   <map_add>名称: 新地点或建筑名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境与状态说明</map_add>',
@@ -306,7 +307,14 @@ function extractAssistantText(payload, format) {
   return '';
 }
 
-async function sendAuxChatRequest({ apiUrl, apiKey, format = 'openai', model, systemPrompt, userPrompt, maxTokens = 600, signal = null }) {
+function extractFinishReason(payload, format) {
+  if (format === 'gemini') {
+    return String(payload?.candidates?.[0]?.finishReason || '');
+  }
+  return String(payload?.choices?.[0]?.finish_reason || '');
+}
+
+async function sendAuxChatRequest({ apiUrl, apiKey, format = 'openai', model, systemPrompt, userPrompt, maxTokens = 8192, signal = null }) {
   const chosenModel = String(model || '').trim();
   if (!chosenModel) {
     throw new Error('请先拉取并选择一个副模型（如 4H / 3.8F）');
@@ -314,7 +322,7 @@ async function sendAuxChatRequest({ apiUrl, apiKey, format = 'openai', model, sy
   const endpoints = normalizeApiEndpoints(apiUrl, format);
   const key = String(apiKey || '').trim();
   const chatUrl = endpoints.buildChatUrl(chosenModel);
-  const { signal: timedSignal, cleanup } = createTimedSignal(45000, signal);
+  const { signal: timedSignal, cleanup } = createTimedSignal(75000, signal);
   const startedAt = Date.now();
 
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
@@ -357,8 +365,10 @@ async function sendAuxChatRequest({ apiUrl, apiKey, format = 'openai', model, sy
     }
     const json = await resp.json();
     const rawText = extractAssistantText(json, endpoints.format);
+    const finishReason = extractFinishReason(json, endpoints.format);
     return {
       rawText,
+      finishReason,
       elapsedMs: Date.now() - startedAt
     };
   } catch (err) {
@@ -380,7 +390,7 @@ export async function callAuxMapExtractor({ MapCore, mapData, recentMessages, ap
     model,
     systemPrompt,
     userPrompt,
-    maxTokens: 900,
+    maxTokens: 8192,
     signal
   });
 }
@@ -393,7 +403,7 @@ export async function testAuxConnection({ apiUrl, apiKey, format = 'openai', mod
     model,
     systemPrompt: '你是连通测试助手，只回复 OK 两个字母即可。',
     userPrompt: '请回复 OK',
-    maxTokens: 24,
+    maxTokens: 256,
     signal
   });
 }
