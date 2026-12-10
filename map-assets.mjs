@@ -2,12 +2,12 @@
 const __twMapAssetsScope = {};
 (function (self) {
 /**
- * 舆图制图台 · 模块化 2D 矢量素材与家具组引擎 (MapAssets v1.2.0)
+ * 舆图制图台 · 模块化 2D 矢量素材与可复用 LOGO 引擎 (MapAssets v1.3.0)
  * 职责：
- *  1. 提供 7 大类（校园日式日常 / 商场综合体 / 酒店住宿 / 暗街里世界 / 特灾局大型地标 / 街区地貌 / 海边海岸）
+ *  1. 提供 7 大类（校园日式日常 / 商场综合体 / 酒店住宿 / 暗街里世界 / 特灾局大型地标 / 海边海岸）
  *     高精细低饱和 2D 俯视 SVG 原子物件与模块化复用家具组（Prefabs）；
  *  2. 提供「分层权重 + 中心语优先 + 干扰短语剥离 + 状态氛围叠层」精准蓝图匹配器（4H 零增负）；
- *  3. 提供 40+ 套场景平面蓝图装配器与 16+ 套第 3 层「建筑图」街区地貌/建筑群模板。
+ *  3. 提供 27 套可复用语义矢量 LOGO（供第 2 层地区图与第 3 层无限网格建筑图共用，支持楼层自动角标）与 49 套场景平面装配器。
  * 零外部依赖，兼容浏览器 <script>、ES 模块与 Node CommonJS。
  */
 (function (root, factory) {
@@ -527,27 +527,6 @@ const __twMapAssetsScope = {};
       out.push('<ellipse cx="' + (rx + rw * 0.36).toFixed(1) + '" cy="' + (ry + rh * 0.45).toFixed(1) + '" rx="16" ry="7" fill="#D5F1F7" opacity="0.55"/>');
       out.push('<ellipse cx="' + (rx + rw * 0.68).toFixed(1) + '" cy="' + (ry + rh * 0.58).toFixed(1) + '" rx="11" ry="4.5" fill="#E6F8FC" opacity="0.62"/>');
       out.push('<path d="M ' + (rx + 12) + ' ' + (ry + rh - 10) + ' Q ' + (rx + rw / 2).toFixed(1) + ' ' + (ry + rh - 22) + ' ' + (rx + rw - 12) + ' ' + (ry + rh - 10) + '" fill="none" stroke="#FFFFFF" stroke-width="1.5" opacity="0.45"/>');
-      return out.join('');
-    }
-
-    // 新增建筑图专用屋顶样式
-    if (detail === 'glass-dome') {
-      out.push('<rect x="' + (rx + 4) + '" y="' + (ry + 4) + '" width="' + (rw - 8) + '" height="' + (rh - 8) + '" rx="18" fill="url(#mat-glass)" stroke="#5E7B82" stroke-width="1.3"/>');
-      out.push('<ellipse cx="' + (rx + rw / 2).toFixed(1) + '" cy="' + (ry + rh / 2).toFixed(1) + '" rx="' + (rw * 0.34).toFixed(1) + '" ry="' + (rh * 0.34).toFixed(1) + '" fill="none" stroke="#FFFFFF" stroke-width="1.4" opacity="0.65"/>');
-      return out.join('');
-    }
-
-    if (detail === 'neon-roof') {
-      out.push('<rect x="' + (rx + 5) + '" y="' + (ry + 5) + '" width="' + (rw - 10) + '" height="' + (rh - 10) + '" rx="3" fill="#3D4354" stroke="#E57399" stroke-width="1.4"/>');
-      out.push('<line x1="' + (rx + 12) + '" y1="' + (ry + 12) + '" x2="' + (rx + rw - 12) + '" y2="' + (ry + 12) + '" stroke="#7CD3E6" stroke-width="2.2"/>');
-      return out.join('');
-    }
-
-    if (detail === 'beach-hut') {
-      out.push('<rect x="' + (rx + 3) + '" y="' + (ry + 3) + '" width="' + (rw - 6) + '" height="' + (rh - 6) + '" rx="4" fill="#E3C796" stroke="#8C6E42" stroke-width="1.2"/>');
-      for (var bx = rx + 10; bx < rx + rw - 6; bx += 14) {
-        out.push('<line x1="' + bx + '" y1="' + (ry + 4) + '" x2="' + bx + '" y2="' + (ry + rh - 4) + '" stroke="#B5935B" stroke-width="1.1" opacity="0.65"/>');
-      }
       return out.join('');
     }
 
@@ -1216,90 +1195,370 @@ const __twMapAssetsScope = {};
     return null;
   }
 
-  // 渲染第 3 层「建筑图」的差异化街区地貌背景（告别每张片区千篇一律的十字马路）
-  function renderDistrictTerrainBackdrop(groundType) {
+  // --- 6. 可复用语义矢量 LOGO 引擎（第 2 层地区图 & 第 3 层无限网格建筑图共用，替代单调圆圈） ---
+
+  var LOGO_STYLES = {
+    campus_group:      { bg: '#E4EDE0', stroke: '#4E7A51', ink: '#2F5234', accent: '#C86B4B' },
+    school_house:      { bg: '#E7EFE3', stroke: '#4E7A51', ink: '#315236', accent: '#D48A55' },
+    rooftop:           { bg: '#E1EEF2', stroke: '#4A7F94', ink: '#2A5568', accent: '#7DB7C9' },
+    library_book:      { bg: '#EFE6D5', stroke: '#8C6B43', ink: '#5C4326', accent: '#C84B31' },
+    residential_group: { bg: '#F2E7D8', stroke: '#9B6F47', ink: '#694729', accent: '#C87654' },
+    home_house:        { bg: '#F4EAE0', stroke: '#A16E49', ink: '#6B4429', accent: '#D47E58' },
+    shop_awning:       { bg: '#F7E7DF', stroke: '#B85D43', ink: '#7A3724', accent: '#E07A5F' },
+    station_cbd:       { bg: '#E2EAF0', stroke: '#4B6B82', ink: '#2C4659', accent: '#5D92B5' },
+    mall_tower:        { bg: '#E3ECF2', stroke: '#476E87', ink: '#29485C', accent: '#6CA6C4' },
+    oldtown_lantern:   { bg: '#F3E5D4', stroke: '#9E5C3E', ink: '#693922', accent: '#D65A42' },
+    dark_street:       { bg: '#2B3040', stroke: '#C86492', ink: '#E6ECF5', accent: '#64D2E8' },
+    nightclub_bar:     { bg: '#312942', stroke: '#D46B9C', ink: '#F5EBF2', accent: '#6CD6EB' },
+    black_market:      { bg: '#30343D', stroke: '#8C7A52', ink: '#E8E3D5', accent: '#D6A44B' },
+    clinic:            { bg: '#E4F0EE', stroke: '#3F857A', ink: '#235951', accent: '#C84B31' },
+    cinema:            { bg: '#3B3442', stroke: '#A85C6E', ink: '#F5ECEF', accent: '#E6B85C' },
+    arcade_game:       { bg: '#32364C', stroke: '#6E82D4', ink: '#EEF2FA', accent: '#E8739A' },
+    bureau_hq:         { bg: '#DCE7EE', stroke: '#2F5C75', ink: '#1E3E52', accent: '#4FAEC4' },
+    lab_hangar:        { bg: '#DDECEF', stroke: '#3A7A8C', ink: '#204E5C', accent: '#6ED4E6' },
+    beach_umbrella:    { bg: '#F7EED6', stroke: '#3E869E', ink: '#265E73', accent: '#E07455' },
+    aquarium:          { bg: '#D8ECF2', stroke: '#357A96', ink: '#1E4F66', accent: '#6BC2D9' },
+    ferris_wheel:      { bg: '#EFE7EC', stroke: '#7D5C82', ink: '#4F3654', accent: '#D97A64' },
+    harbor_marina:     { bg: '#DCE9F0', stroke: '#3B6F8C', ink: '#23495E', accent: '#5D98BA' },
+    lighthouse_bridge: { bg: '#E4ECEF', stroke: '#4E7285', ink: '#2D4857', accent: '#D45742' },
+    shrine_dojo:       { bg: '#F2E5DF', stroke: '#A84232', ink: '#6E261A', accent: '#C84B31' },
+    onsen_bath:        { bg: '#E3ECEE', stroke: '#4D7D8C', ink: '#2E535E', accent: '#D47B63' },
+    metro_train:       { bg: '#E4E9EE', stroke: '#4A637A', ink: '#2C3F52', accent: '#4A89B8' },
+    wild_danger:       { bg: '#E6E4DC', stroke: '#6E685C', ink: '#423E36', accent: '#B84B36' }
+  };
+
+  function extractFloorBadge(name) {
+    var s = String(name || '');
+    var bm = s.match(/\bB(\d)\b/i);
+    if (bm) return 'B' + bm[1];
+    if (/地下二[楼层]|地下2[楼层]/.test(s)) return 'B2';
+    if (/地下一[楼层]|地下1[楼层]|地下室|地下整备/.test(s)) return 'B1';
+    var fm = s.match(/(\d{1,2})\s*[楼层Ff]/);
+    if (fm) return fm[1] + 'F';
+    if (/一[楼层]|玄关/.test(s)) return '1F';
+    if (/二[楼层]/.test(s)) return '2F';
+    if (/三[楼层]/.test(s)) return '3F';
+    if (/四[楼层]/.test(s)) return '4F';
+    if (/五[楼层]/.test(s)) return '5F';
+    if (/天台|屋顶|顶楼|\bRF\b/i.test(s)) return 'RF';
+    return '';
+  }
+
+  function detectLogoKey(loc, tier) {
+    var nameRaw = String((loc && loc.name) || '');
+    var head = extractHeadNoun(nameRaw);
+    var text = (nameRaw + ' ' + ((loc && loc.brief) || '')).toLowerCase();
+    var isRegionTier = tier === 'region';
+
+    // 优先看名称本身（防简介干扰），再看清洗后的简介
+    var n = nameRaw.toLowerCase();
+
+    if (/特灾局|总部|行政区/.test(n)) {
+      if (/实验室|解析|整备库|机库/.test(n)) return 'lab_hangar';
+      return 'bureau_hq';
+    }
+    if (/暗街|不夜城|欢乐街/.test(n)) return 'dark_street';
+    if (/夜店|舞池|酒吧|赌场|赌坊/.test(n)) return 'nightclub_bar';
+    if (/黑市|情报屋|极道|事务所|后巷|暗巷/.test(n)) return 'black_market';
+    if (/诊所|医院|医务室|保健室/.test(n)) return 'clinic';
+    if (/天台|屋顶花园|露台/.test(n)) return 'rooftop';
+    if (/图书馆|书店|古书|阅览/.test(n)) return 'library_book';
+    if (/电影院|影院|放映厅/.test(n)) return 'cinema';
+    if (/游戏厅|电玩城|街机|抓娃娃/.test(n)) return 'arcade_game';
+    if (/水族馆|海底隧道|海洋馆/.test(n)) return 'aquarium';
+    if (/摩天轮|游乐园/.test(n)) return 'ferris_wheel';
+    if (/沙滩|浴场|海之家|阳光海岸|海滨公园/.test(n)) return 'beach_umbrella';
+    if (/灯塔|悬崖观景|跨海大桥|引桥|休息站/.test(n)) return 'lighthouse_bridge';
+    if (/渔港|游艇|港区|码头|防波堤|栈道|集装箱|仓库/.test(n)) return 'harbor_marina';
+    if (/钱汤|澡堂|温泉|风吕|旅馆/.test(n)) return 'onsen_bath';
+    if (/神社|鸟居|社林|剑道|道场|枯山水|庭院/.test(n)) return 'shrine_dojo';
+    if (/实验室|解析|整备库|观测站|观测穹顶|重工|厂房|烂尾楼|营地/.test(n)) return 'lab_hangar';
+    if (/地铁|站台|新干线总站|电车站/.test(n)) return 'metro_train';
+    if (/购物中心|百货|商厦|写字楼|商圈|酒店|套房|标间|主题房|车站商业/.test(n)) {
+      return isRegionTier ? 'station_cbd' : 'mall_tower';
+    }
+    if (/可丽饼|甜品|咖啡|茶屋|便利店|小卖部|商店街|商业街|餐厅|拉面|杂货|钟表/.test(n)) {
+      if (isRegionTier && /老街|旧街|拱廊|古都/.test(n)) return 'oldtown_lantern';
+      return 'shop_awning';
+    }
+    if (/旧街|老街|古都|历史街区|下町|拱廊/.test(n)) return 'oldtown_lantern';
+    if (/大学城|学校|校园|教学楼|教室|社团|活动室|鞋柜/.test(n)) {
+      return isRegionTier ? 'campus_group' : 'school_house';
+    }
+    if (/住宅区|小区|社区/.test(n)) return 'residential_group';
+    if (/公寓|老宅|民居|卧室|宿舍|202|一户建/.test(n)) return 'home_house';
+    if (/险境|冰谷|深渊|遗迹|神秘岛|雪山|山林/.test(n)) return 'wild_danger';
+
+    // 回退到简介与地形
+    if (/暗街|不夜城|黑市/.test(text)) return 'dark_street';
+    if (/沙滩|浴场|海滨/.test(text)) return 'beach_umbrella';
+    if (/港口|码头|游艇/.test(text)) return 'harbor_marina';
+    if (/校园|学校|教室/.test(text)) return isRegionTier ? 'campus_group' : 'school_house';
+    if (/住宅|公寓/.test(text)) return isRegionTier ? 'residential_group' : 'home_house';
+    if (/商圈|车站|写字楼/.test(text)) return isRegionTier ? 'station_cbd' : 'mall_tower';
+    if (loc && (loc.terrain === 'snow' || loc.terrain === 'forest' || loc.terrain === 'mountain')) return 'wild_danger';
+    return isRegionTier ? 'residential_group' : 'home_house';
+  }
+
+  // 在 (cx, cy) 处绘制一套居中矢量语义 LOGO（默认适配半径 ~22px，清晰替代单调圆圈）
+  function renderLogoGlyph(logoKey, cx, cy, style, terrain) {
+    var ink = style.ink;
+    var acc = style.accent;
+    var p = [];
+    p.push('<g transform="translate(' + cx.toFixed(1) + ',' + cy.toFixed(1) + ')" stroke-linecap="round" stroke-linejoin="round">');
+
+    if (logoKey === 'campus_group') {
+      // 群楼校舍 + 中心钟楼尖顶
+      p.push('<rect x="-15" y="-1" width="9" height="12" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<rect x="6" y="-1" width="9" height="12" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<rect x="-7" y="-5" width="14" height="16" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<polygon points="-9,-5 0,-13 9,-5" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<circle cx="0" cy="-7" r="1.6" fill="#FFFDF9"/>');
+      p.push('<rect x="-2.5" y="5" width="5" height="6" fill="' + ink + '" opacity="0.8"/>');
+      p.push('<line x1="-12" y1="3" x2="-9" y2="3" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<line x1="9" y1="3" x2="12" y2="3" stroke="' + ink + '" stroke-width="1.2"/>');
+    } else if (logoKey === 'school_house') {
+      // 单栋校舍建筑（人字屋顶 + 钟面 + 窗格）
+      p.push('<rect x="-13" y="-3" width="26" height="14" rx="1.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<polygon points="-15,-3 0,-13 15,-3" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<circle cx="0" cy="-6.5" r="2" fill="#FFFDF9" stroke="' + ink + '" stroke-width="0.9"/>');
+      p.push('<rect x="-9" y="1" width="4" height="4" fill="' + ink + '" opacity="0.35"/>');
+      p.push('<rect x="5" y="1" width="4" height="4" fill="' + ink + '" opacity="0.35"/>');
+      p.push('<rect x="-2.5" y="4" width="5" height="7" fill="' + ink + '" opacity="0.78"/>');
+    } else if (logoKey === 'rooftop') {
+      // 学校天台（护栏平台 + 水塔 + 风线）
+      p.push('<line x1="-14" y1="9" x2="14" y2="9" stroke="' + ink + '" stroke-width="2"/>');
+      p.push('<rect x="-13" y="2" width="26" height="7" fill="none" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="-7" y1="2" x2="-7" y2="9" stroke="' + ink + '" stroke-width="1"/>');
+      p.push('<line x1="0" y1="2" x2="0" y2="9" stroke="' + ink + '" stroke-width="1"/>');
+      p.push('<line x1="7" y1="2" x2="7" y2="9" stroke="' + ink + '" stroke-width="1"/>');
+      p.push('<rect x="4" y="-9" width="8" height="8" rx="1.5" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<path d="M -12 -6 Q -6 -10 -1 -6 M -10 -11 Q -5 -14 0 -11" fill="none" stroke="' + ink + '" stroke-width="1.3"/>');
+    } else if (logoKey === 'library_book') {
+      // 展开书本 + 书签
+      p.push('<path d="M -13 -8 Q -6 -10 0 -6 Q 6 -10 13 -8 V 9 Q 6 7 0 10 Q -6 7 -13 9 Z" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<line x1="0" y1="-6" x2="0" y2="10" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<path d="M 5 -8 V 0 L 7.5 -2 L 10 0 V -8" fill="' + acc + '" stroke="none"/>');
+      p.push('<line x1="-9" y1="-2" x2="-3" y2="-2" stroke="' + ink + '" stroke-width="1.1" opacity="0.65"/>');
+      p.push('<line x1="-9" y1="2.5" x2="-3" y2="2.5" stroke="' + ink + '" stroke-width="1.1" opacity="0.65"/>');
+    } else if (logoKey === 'residential_group') {
+      // 错落双坡民居群（两栋相邻小房子）
+      p.push('<rect x="-14" y="0" width="12" height="10" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<polygon points="-16,0 -8,-8 0,0" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<rect x="-2" y="-3" width="14" height="13" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<polygon points="-4,-3 5,-12 14,-3" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<rect x="3" y="3" width="4" height="7" fill="' + ink + '" opacity="0.78"/>');
+      p.push('<rect x="-10" y="3" width="3.5" height="3.5" fill="' + ink + '" opacity="0.4"/>');
+    } else if (logoKey === 'home_house') {
+      // 温馨小房子（公寓/老宅）
+      p.push('<rect x="-10" y="-2" width="20" height="13" rx="1.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<polygon points="-13,-1 0,-12 13,-1" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<rect x="-2.5" y="3" width="5" height="8" rx="0.8" fill="' + ink + '" opacity="0.8"/>');
+      p.push('<rect x="-8" y="1" width="3.5" height="3.5" fill="' + acc + '" opacity="0.55" stroke="' + ink + '" stroke-width="0.9"/>');
+      p.push('<rect x="4.5" y="1" width="3.5" height="3.5" fill="' + acc + '" opacity="0.55" stroke="' + ink + '" stroke-width="0.9"/>');
+    } else if (logoKey === 'shop_awning') {
+      // 条纹雨棚小店铺
+      p.push('<rect x="-12" y="-2" width="24" height="13" rx="1.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<path d="M -14 -2 L -11 -10 H 11 L 14 -2 Z" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<line x1="-6" y1="-10" x2="-7" y2="-2" stroke="#FFFDF9" stroke-width="1.6"/>');
+      p.push('<line x1="0" y1="-10" x2="0" y2="-2" stroke="#FFFDF9" stroke-width="1.6"/>');
+      p.push('<line x1="6" y1="-10" x2="7" y2="-2" stroke="#FFFDF9" stroke-width="1.6"/>');
+      p.push('<rect x="-8" y="2" width="7" height="5" fill="' + acc + '" opacity="0.35" stroke="' + ink + '" stroke-width="1"/>');
+      p.push('<rect x="2" y="2" width="6" height="9" fill="' + ink + '" opacity="0.75"/>');
+    } else if (logoKey === 'station_cbd') {
+      // 双摩天高楼 + 商业连廊
+      p.push('<rect x="-13" y="-12" width="10" height="23" rx="1" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<rect x="1" y="-8" width="12" height="19" rx="1" fill="' + acc + '" opacity="0.35" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<line x1="-10" y1="-7" x2="-6" y2="-7" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="-10" y1="-2" x2="-6" y2="-2" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="-10" y1="3" x2="-6" y2="3" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="4" y1="-3" x2="10" y2="-3" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="4" y1="2" x2="10" y2="2" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<path d="M -4 11 V 5 H 2 V 11" fill="' + ink + '" opacity="0.8"/>');
+    } else if (logoKey === 'mall_tower') {
+      // 玻璃高楼（酒店/购物中心）
+      p.push('<rect x="-9" y="-12" width="18" height="23" rx="1.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<rect x="-5" y="-15" width="10" height="3" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.2"/>');
+      for (var my = -8; my <= 2; my += 5) {
+        p.push('<rect x="-6" y="' + my + '" width="4.5" height="2.6" fill="' + acc + '" opacity="0.7"/>');
+        p.push('<rect x="1.5" y="' + my + '" width="4.5" height="2.6" fill="' + acc + '" opacity="0.7"/>');
+      }
+      p.push('<rect x="-3" y="6" width="6" height="5" fill="' + ink + '" opacity="0.82"/>');
+    } else if (logoKey === 'oldtown_lantern') {
+      // 日式瓦顶 + 暖色小灯笼
+      p.push('<path d="M -14 -4 Q 0 -13 14 -4 L 11 -1 H -11 Z" fill="' + ink + '"/>');
+      p.push('<line x1="0" y1="-1" x2="0" y2="2" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<ellipse cx="0" cy="6.5" rx="6.5" ry="5.5" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="-5" y1="5" x2="5" y2="5" stroke="#FFFDF9" stroke-width="0.9" opacity="0.75"/>');
+      p.push('<line x1="-5" y1="8" x2="5" y2="8" stroke="#FFFDF9" stroke-width="0.9" opacity="0.75"/>');
+    } else if (logoKey === 'dark_street') {
+      // 暗街深色楼群 + 粉蓝霓虹招牌竖条
+      p.push('<rect x="-13" y="-7" width="8" height="18" fill="#1C202B" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<rect x="-2" y="-11" width="9" height="22" fill="#1C202B" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<rect x="9" y="-4" width="5" height="15" fill="#1C202B" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<line x1="-9" y1="-4" x2="-9" y2="4" stroke="#E57399" stroke-width="2.4"/>');
+      p.push('<line x1="2.5" y1="-7" x2="2.5" y2="2" stroke="' + acc + '" stroke-width="2.4"/>');
+      p.push('<circle cx="11.5" cy="1" r="1.8" fill="#E57399"/>');
+    } else if (logoKey === 'nightclub_bar') {
+      // 霓虹鸡尾酒杯 + 声波弧
+      p.push('<polygon points="-10,-9 10,-9 0,2" fill="' + acc + '" opacity="0.45" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<line x1="0" y1="2" x2="0" y2="11" stroke="' + ink + '" stroke-width="1.6"/>');
+      p.push('<line x1="-6" y1="11" x2="6" y2="11" stroke="' + ink + '" stroke-width="1.6"/>');
+      p.push('<circle cx="3" cy="-5" r="2.1" fill="#E57399"/>');
+    } else if (logoKey === 'black_market') {
+      // 地下黑市暗箱 + 锁孔徽记
+      p.push('<rect x="-12" y="-8" width="24" height="18" rx="2.5" fill="#232730" stroke="' + acc + '" stroke-width="1.5"/>');
+      p.push('<line x1="-12" y1="-2" x2="12" y2="-2" stroke="' + acc + '" stroke-width="1.2"/>');
+      p.push('<circle cx="0" cy="3" r="2.6" fill="' + acc + '"/>');
+      p.push('<line x1="0" y1="5" x2="0" y2="8" stroke="' + acc + '" stroke-width="2"/>');
+    } else if (logoKey === 'clinic') {
+      // 医疗十字
+      p.push('<rect x="-11" y="-11" width="22" height="22" rx="5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<path d="M -3 -7 H 3 V -3 H 7 V 3 H 3 V 7 H -3 V 3 H -7 V -3 H -3 Z" fill="' + acc + '"/>');
+    } else if (logoKey === 'cinema') {
+      // 电影院胶片与弧形银幕
+      p.push('<rect x="-12" y="-8" width="24" height="16" rx="2" fill="#241F29" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<polygon points="-3,-4 6,0 -3,4" fill="' + acc + '"/>');
+      p.push('<line x1="-12" y1="-4" x2="-9" y2="-4" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="-12" y1="4" x2="-9" y2="4" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="9" y1="-4" x2="12" y2="-4" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<line x1="9" y1="4" x2="12" y2="4" stroke="' + ink + '" stroke-width="1.3"/>');
+    } else if (logoKey === 'arcade_game') {
+      // 街机手柄图标
+      p.push('<rect x="-13" y="-6" width="26" height="14" rx="6" fill="#25293B" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<path d="M -8 1 H -4 M -6 -1 V 3" stroke="' + ink + '" stroke-width="1.7"/>');
+      p.push('<circle cx="5" cy="-1" r="1.7" fill="' + acc + '"/>');
+      p.push('<circle cx="8.5" cy="2" r="1.7" fill="#7CD3E6"/>');
+    } else if (logoKey === 'bureau_hq') {
+      // 特灾局盾徽 + 监测星芒
+      p.push('<path d="M 0 -13 L 11 -8 V 1 C 11 7 6 11 0 13 C -6 11 -11 7 -11 1 V -8 Z" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.6"/>');
+      p.push('<circle cx="0" cy="-1" r="4.5" fill="' + acc + '" opacity="0.45" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<path d="M 0 -6 V 4 M -5 -1 H 5" stroke="' + ink + '" stroke-width="1.2"/>');
+    } else if (logoKey === 'lab_hangar') {
+      // 魔导烧瓶 / 观测实验体
+      p.push('<path d="M -4 -12 H 4 M -3 -12 V -5 L -11 8 C -12 10 -11 12 -8 12 H 8 C 11 12 12 10 11 8 L 3 -5 V -12" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<path d="M -7 4 H 7 L 9.5 9.5 H -9.5 Z" fill="' + acc + '" opacity="0.75"/>');
+      p.push('<circle cx="-2" cy="1" r="1.4" fill="' + ink + '"/>');
+      p.push('<circle cx="2.5" cy="-1.5" r="1.2" fill="' + ink + '"/>');
+    } else if (logoKey === 'beach_umbrella') {
+      // 沙滩遮阳伞 + 蔚蓝海浪
+      p.push('<path d="M -11 -2 A 11 10 0 0 1 11 -2 Z" fill="' + acc + '" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<path d="M -4 -2 Q 0 -10 4 -2" fill="#FFFDF9" opacity="0.75"/>');
+      p.push('<line x1="0" y1="-2" x2="0" y2="8" stroke="' + ink + '" stroke-width="1.6"/>');
+      p.push('<path d="M -13 10 Q -7 7 0 10 T 13 10" fill="none" stroke="' + ink + '" stroke-width="1.6"/>');
+    } else if (logoKey === 'aquarium') {
+      // 水族馆拱门 + 游鱼
+      p.push('<path d="M -12 10 V -2 A 12 11 0 0 1 12 -2 V 10 Z" fill="' + acc + '" opacity="0.45" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<ellipse cx="-1" cy="2" rx="6" ry="3.4" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<polygon points="4.5,2 9,-1.5 9,5.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.1"/>');
+      p.push('<circle cx="-3.5" cy="1.2" r="0.9" fill="' + ink + '"/>');
+    } else if (logoKey === 'ferris_wheel') {
+      // 海滨摩天轮
+      p.push('<circle cx="0" cy="-2" r="10" fill="none" stroke="' + ink + '" stroke-width="1.6"/>');
+      p.push('<circle cx="0" cy="-2" r="2.2" fill="' + acc + '"/>');
+      p.push('<path d="M -5 11 L 0 -2 L 5 11 M -8 11 H 8" fill="none" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<circle cx="0" cy="-12" r="1.8" fill="' + acc + '"/>');
+      p.push('<circle cx="10" cy="-2" r="1.8" fill="' + acc + '"/>');
+      p.push('<circle cx="-10" cy="-2" r="1.8" fill="' + acc + '"/>');
+    } else if (logoKey === 'harbor_marina') {
+      // 港区游艇帆船 + 海波
+      p.push('<polygon points="-1,-11 -1,4 -10,4" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<polygon points="1,-8 1,4 9,4" fill="' + acc + '" opacity="0.7" stroke="' + ink + '" stroke-width="1.3"/>');
+      p.push('<path d="M -12 5 H 12 L 8 10 H -8 Z" fill="' + ink + '"/>');
+      p.push('<path d="M -13 12 Q -6 10 0 12 T 13 12" fill="none" stroke="' + acc + '" stroke-width="1.4"/>');
+    } else if (logoKey === 'lighthouse_bridge') {
+      // 白色条纹灯塔 + 光束
+      p.push('<polygon points="-3,-8 3,-8 6,11 -6,11" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.4"/>');
+      p.push('<line x1="-4" y1="-1" x2="4" y2="-1" stroke="' + acc + '" stroke-width="2.6"/>');
+      p.push('<line x1="-5" y1="5" x2="5" y2="5" stroke="' + acc + '" stroke-width="2.6"/>');
+      p.push('<rect x="-3.5" y="-12" width="7" height="4" rx="1" fill="#F2D492" stroke="' + ink + '" stroke-width="1.2"/>');
+      p.push('<path d="M 5 -10 L 14 -13 M 5 -9 L 14 -7 M -5 -10 L -14 -13" stroke="' + acc + '" stroke-width="1.3"/>');
+    } else if (logoKey === 'shrine_dojo') {
+      // 朱红鸟居
+      p.push('<path d="M -14 -9 Q 0 -12 14 -9" fill="none" stroke="' + acc + '" stroke-width="3"/>');
+      p.push('<line x1="-11" y1="-4" x2="11" y2="-4" stroke="' + acc + '" stroke-width="2"/>');
+      p.push('<line x1="-7" y1="-9" x2="-8" y2="11" stroke="' + acc + '" stroke-width="2.4"/>');
+      p.push('<line x1="7" y1="-9" x2="8" y2="11" stroke="' + acc + '" stroke-width="2.4"/>');
+    } else if (logoKey === 'onsen_bath') {
+      // 温泉汤池 + 三道热气
+      p.push('<path d="M -12 4 C -12 11 12 11 12 4 C 12 0 -12 0 -12 4 Z" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<path d="M -6 -2 Q -8 -6 -5 -10 M 0 -3 Q -2 -7 1 -11 M 6 -2 Q 4 -6 7 -10" fill="none" stroke="' + acc + '" stroke-width="1.7"/>');
+    } else if (logoKey === 'metro_train') {
+      // 新干线/地铁车头
+      p.push('<rect x="-9" y="-11" width="18" height="18" rx="4.5" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+      p.push('<rect x="-6" y="-8" width="12" height="6" rx="1.5" fill="' + acc + '" opacity="0.65" stroke="' + ink + '" stroke-width="1"/>');
+      p.push('<circle cx="-4.5" cy="3" r="1.4" fill="' + acc + '"/>');
+      p.push('<circle cx="4.5" cy="3" r="1.4" fill="' + acc + '"/>');
+      p.push('<path d="M -7 7 L -10 12 M 7 7 L 10 12 M -8 10 H 8" stroke="' + ink + '" stroke-width="1.4"/>');
+    } else {
+      // wild_danger: 按地形绘制雪山 / 密林 / 孤岛险境标志
+      if (terrain === 'forest') {
+        p.push('<polygon points="0,-12 -9,4 9,4" fill="#8EAD7E" stroke="' + ink + '" stroke-width="1.4"/>');
+        p.push('<line x1="0" y1="4" x2="0" y2="11" stroke="' + ink + '" stroke-width="2"/>');
+      } else if (terrain === 'water') {
+        p.push('<path d="M -11 6 Q 0 -6 11 6 Z" fill="#C4B68C" stroke="' + ink + '" stroke-width="1.4"/>');
+        p.push('<path d="M -13 10 Q -6 8 0 10 T 13 10" fill="none" stroke="#3F7691" stroke-width="1.6"/>');
+      } else {
+        p.push('<polygon points="-12,9 -3,-9 3,1 7,-5 13,9" fill="#FFFDF9" stroke="' + ink + '" stroke-width="1.5"/>');
+        p.push('<path d="M -6,-3 L -3,-9 L 0,-3" fill="none" stroke="' + acc + '" stroke-width="1.4"/>');
+      }
+    }
+
+    p.push('</g>');
+    return p.join('');
+  }
+
+  // 渲染完整的地区/建筑 LOGO 徽章节点（无素圆圈，直接呈现高识别度语义徽章 + 选中框 + 楼层角标）
+  function renderLocationLogo(loc, cx, cy, opts) {
+    opts = opts || {};
+    var tier = opts.tier || 'building';
+    var isSelected = !!opts.isSelected;
+    var isPlayerHere = !!opts.isPlayerHere;
+    var isReachable = !!opts.isReachable;
+    var isObscured = !!opts.isObscured;
+
+    var logoKey = detectLogoKey(loc, tier);
+    var style = LOGO_STYLES[logoKey] || LOGO_STYLES.home_house;
+    var bg = isObscured ? '#E6E0D4' : style.bg;
+    var stroke = isPlayerHere ? '#C84B31' : (isObscured ? '#A39B8D' : style.stroke);
+    var sw = isPlayerHere ? '2.8' : (isSelected ? '2.4' : '1.9');
+    var floorBadge = tier === 'building' ? extractFloorBadge(loc && loc.name) : '';
+
     var out = [];
-    out.push('<g aria-hidden="true">');
-
-    if (groundType === 'beach_coast' || groundType === 'cliff_coast' || groundType === 'marina_port') {
-      // 上方大海 + 下方沙滩/悬崖/港口岸线
-      out.push('<rect x="44" y="48" width="912" height="162" rx="14" fill="url(#mat-ocean)" opacity="0.88"/>');
-      out.push('<path d="M 48 188 Q 260 165 500 185 T 952 178" fill="none" stroke="#EAF8FB" stroke-width="4" opacity="0.72"/>');
-      var landMat = groundType === 'beach_coast' ? 'url(#mat-beach)' : (groundType === 'cliff_coast' ? 'url(#mat-cliff)' : 'url(#mat-stone)');
-      out.push('<rect x="44" y="196" width="912" height="376" rx="14" fill="' + landMat + '" opacity="0.78" stroke="#C5BBA8" stroke-width="2"/>');
-      if (groundType === 'beach_coast') {
-        out.push('<rect x="64" y="322" width="872" height="32" rx="4" fill="url(#mat-deck)" stroke="#8E6C48" stroke-width="1.2"/>');
-      } else if (groundType === 'marina_port') {
-        out.push('<rect x="190" y="110" width="22" height="96" fill="url(#mat-deck)" stroke="#7A5C3D" stroke-width="1"/>');
-        out.push('<rect x="690" y="110" width="22" height="96" fill="url(#mat-deck)" stroke="#7A5C3D" stroke-width="1"/>');
-      }
-      out.push('</g>');
-      return out.join('');
+    // 选中或可达脉冲外框
+    if (isSelected || isReachable) {
+      out.push('<rect x="' + (cx - 33) + '" y="' + (cy - 33) + '" width="66" height="66" rx="' + (tier === 'region' ? '19' : '16') + '" fill="none" stroke="' + (isSelected ? '#C84B31' : '#3F7691') + '" stroke-width="2.2" stroke-dasharray="5,3"/>');
     }
 
-    if (groundType === 'riverside' || groundType === 'canal') {
-      // 绿坡河川敷 + 斜穿清澈河道 + 跨河铁桥
-      out.push('<rect x="50" y="54" width="900" height="512" rx="18" fill="url(#mat-grass)" opacity="0.58" stroke="#B7C4A8" stroke-width="2"/>');
-      out.push('<path d="M 52 332 Q 300 288 520 330 T 948 310" fill="none" stroke="url(#mat-water)" stroke-width="64" stroke-linecap="round"/>');
-      out.push('<rect x="456" y="278" width="76" height="98" rx="4" fill="url(#mat-asphalt)" stroke="#68727A" stroke-width="2"/>');
-      out.push('<line x1="494" y1="284" x2="494" y2="370" stroke="#FAF5EA" stroke-width="1.6" stroke-dasharray="10,8"/>');
-      out.push('</g>');
-      return out.join('');
+    // 柔和阴影 + 精致圆角建筑徽章底牌（地区图略大微圆润，建筑图偏利落方角）
+    var half = tier === 'region' ? 27 : 25;
+    var rx = tier === 'region' ? 15 : 12;
+    out.push('<rect x="' + (cx - half + 1.5) + '" y="' + (cy - half + 2.5) + '" width="' + (half * 2) + '" height="' + (half * 2) + '" rx="' + rx + '" fill="#1E232A" opacity="0.11"/>');
+    out.push('<rect x="' + (cx - half) + '" y="' + (cy - half) + '" width="' + (half * 2) + '" height="' + (half * 2) + '" rx="' + rx + '" fill="' + bg + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
+    // 内沿细高光框
+    out.push('<rect x="' + (cx - half + 3) + '" y="' + (cy - half + 3) + '" width="' + (half * 2 - 6) + '" height="' + (half * 2 - 6) + '" rx="' + Math.max(6, rx - 3) + '" fill="none" stroke="#FFFFFF" stroke-width="0.9" opacity="' + (style.bg.indexOf('#2') === 0 || style.bg.indexOf('#3') === 0 ? '0.16' : '0.65') + '"/>');
+
+    if (isObscured) {
+      out.push('<text x="' + cx + '" y="' + (cy + 6) + '" text-anchor="middle" font-size="18" font-weight="700" fill="#8C8477">?</text>');
+    } else {
+      out.push(renderLogoGlyph(logoKey, cx, cy, style, loc && loc.terrain));
     }
 
-    if (groundType === 'neon_district') {
-      // 暗街深色湿沥青 + 粉蓝霓虹街角光晕
-      out.push('<rect x="50" y="54" width="900" height="512" rx="18" fill="url(#mat-dark-asphalt)" opacity="0.88" stroke="#5A637A" stroke-width="2"/>');
-      out.push('<rect x="52" y="302" width="896" height="52" fill="#2E3440" opacity="0.9"/>');
-      out.push('<line x1="68" y1="328" x2="932" y2="328" stroke="#E57399" stroke-width="1.6" stroke-dasharray="16,12" opacity="0.72"/>');
-      out.push('<circle cx="240" cy="310" r="85" fill="url(#glow-neon-pink)" opacity="0.45"/>');
-      out.push('<circle cx="750" cy="310" r="85" fill="url(#glow-cyan)" opacity="0.45"/>');
-      out.push('</g>');
-      return out.join('');
+    // 建筑图楼层小角标（如 1F / 2F / 3F / B1 / RF），方便教学楼/商场无限延伸楼层
+    if (floorBadge && !isObscured) {
+      var fw = Math.max(24, floorBadge.length * 7.5 + 8);
+      out.push('<rect x="' + (cx - half - 4) + '" y="' + (cy - half - 7) + '" width="' + fw.toFixed(1) + '" height="16" rx="8" fill="#232830" stroke="#FAF6EE" stroke-width="1.2"/>');
+      out.push('<text x="' + (cx - half - 4 + fw / 2).toFixed(1) + '" y="' + (cy - half + 4.5) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="#FAF6EE">' + esc(floorBadge) + '</text>');
     }
 
-    if (groundType === 'arcade_street') {
-      // 玻璃拱顶商店街（贯穿中央的半透明玻璃拱廊）
-      out.push('<rect x="50" y="54" width="900" height="512" rx="18" fill="url(#mat-stone)" opacity="0.62" stroke="#C5BBA8" stroke-width="2"/>');
-      out.push('<rect x="70" y="286" width="860" height="86" rx="12" fill="url(#mat-glass)" opacity="0.58" stroke="#6E8E96" stroke-width="2"/>');
-      for (var ax = 130; ax < 880; ax += 74) {
-        out.push('<line x1="' + ax + '" y1="286" x2="' + ax + '" y2="372" stroke="#FFFFFF" stroke-width="1.6" opacity="0.62"/>');
-      }
-      out.push('</g>');
-      return out.join('');
-    }
-
-    if (groundType === 'overpass' || groundType === 'cbd_towers') {
-      // 高架路网 / 高层写字楼商圈（双向多车道 + 斑马线）
-      out.push('<rect x="50" y="54" width="900" height="512" rx="18" fill="url(#mat-stone)" opacity="0.55" stroke="#B6BDC2" stroke-width="2"/>');
-      out.push('<rect x="52" y="294" width="896" height="68" fill="url(#mat-asphalt)" opacity="0.86"/>');
-      out.push('<rect x="460" y="56" width="74" height="508" fill="url(#mat-asphalt)" opacity="0.8"/>');
-      out.push('<line x1="68" y1="328" x2="932" y2="328" stroke="#F0D88A" stroke-width="2"/>');
-      for (var zb = 0; zb < 5; zb++) {
-        out.push('<rect x="424" y="' + (302 + zb * 11) + '" width="22" height="6" fill="#FAF6EE" opacity="0.85"/>');
-        out.push('<rect x="548" y="' + (302 + zb * 11) + '" width="22" height="6" fill="#FAF6EE" opacity="0.85"/>');
-      }
-      out.push('</g>');
-      return out.join('');
-    }
-
-    if (groundType === 'campus') {
-      // 大学城校园（左侧绿色操场跑道一角 + 树荫步道）
-      out.push('<rect x="50" y="54" width="900" height="512" rx="18" fill="url(#mat-grass)" opacity="0.54" stroke="#B7C4A8" stroke-width="2"/>');
-      out.push('<rect x="472" y="56" width="52" height="508" fill="url(#mat-stone)" opacity="0.78"/>');
-      out.push('<rect x="52" y="302" width="896" height="48" fill="url(#mat-stone)" opacity="0.78"/>');
-      out.push('<rect x="372" y="102" width="76" height="148" rx="36" fill="none" stroke="#C98A74" stroke-width="10" opacity="0.55"/>');
-      out.push('</g>');
-      return out.join('');
-    }
-
-    return null;
+    return out.join('');
   }
 
   return {
-    VERSION: '1.2.0',
+    VERSION: '1.3.0',
     BLUEPRINT_CATALOG: BLUEPRINT_CATALOG,
     DISTRICT_PRESETS: DISTRICT_PRESETS,
+    LOGO_STYLES: LOGO_STYLES,
     getExtraDefs: getExtraDefs,
     resolveExtraMaterial: resolveExtraMaterial,
     renderExtraRectDetail: renderExtraRectDetail,
@@ -1308,7 +1567,9 @@ const __twMapAssetsScope = {};
     detectAtmosphereOverlays: detectAtmosphereOverlays,
     buildModularScene: buildModularScene,
     detectDistrictPreset: detectDistrictPreset,
-    renderDistrictTerrainBackdrop: renderDistrictTerrainBackdrop
+    detectLogoKey: detectLogoKey,
+    extractFloorBadge: extractFloorBadge,
+    renderLocationLogo: renderLocationLogo
   };
 });
 

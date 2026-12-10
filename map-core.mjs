@@ -1801,19 +1801,28 @@ const __twMapCoreScope = { MapAssets };
 
       svg.push('<g class="map-node location-node' + (isSel ? ' is-selected' : '') + (isReachable && state.playerMode ? ' is-reachable' : '') + '" data-node-key="' + escapeXml(loc.key) + '" data-node-scale="' + escapeXml(loc.scale) + '" tabindex="0" role="button" aria-label="地点：' + escapeXml(loc.name) + '">');
 
-      if (isSel || (state.playerMode && isReachable)) {
-        svg.push('<circle cx="' + px + '" cy="' + py + '" r="34" fill="none" stroke="' + (isSel ? '#C84B31' : '#3F7691') + '" stroke-width="2.2" stroke-dasharray="4,3"/>');
-      }
-
-      if (scInfo.indoor) {
-        svg.push('<rect x="' + (px - 25) + '" y="' + (py - 25) + '" width="50" height="50" rx="12" fill="' + (isObscured ? '#E6E0D4' : '#FFFDF9') + '" stroke="' + (isPlayerHere ? '#C84B31' : terInfo.stroke) + '" stroke-width="' + (isPlayerHere ? '3' : '2.2') + '"/>');
-        svg.push('<rect x="' + (px - 19) + '" y="' + (py - 19) + '" width="38" height="38" rx="8" fill="' + (isObscured ? '#DDD6C8' : terInfo.fill) + '"/>');
+      var regAssets = getAssets();
+      if (regAssets && typeof regAssets.renderLocationLogo === 'function') {
+        svg.push(regAssets.renderLocationLogo(loc, px, py, {
+          tier: 'region',
+          isSelected: isSel,
+          isPlayerHere: isPlayerHere,
+          isReachable: !!(state.playerMode && isReachable),
+          isObscured: isObscured
+        }));
       } else {
-        svg.push('<circle cx="' + px + '" cy="' + py + '" r="26" fill="' + (isObscured ? '#E6E0D4' : '#FFFDF9') + '" stroke="' + (isPlayerHere ? '#C84B31' : terInfo.stroke) + '" stroke-width="' + (isPlayerHere ? '3' : '2.2') + '"/>');
-        svg.push('<circle cx="' + px + '" cy="' + py + '" r="20" fill="' + (isObscured ? '#DDD6C8' : terInfo.fill) + '"/>');
+        if (isSel || (state.playerMode && isReachable)) {
+          svg.push('<circle cx="' + px + '" cy="' + py + '" r="34" fill="none" stroke="' + (isSel ? '#C84B31' : '#3F7691') + '" stroke-width="2.2" stroke-dasharray="4,3"/>');
+        }
+        if (scInfo.indoor) {
+          svg.push('<rect x="' + (px - 25) + '" y="' + (py - 25) + '" width="50" height="50" rx="12" fill="' + (isObscured ? '#E6E0D4' : '#FFFDF9') + '" stroke="' + (isPlayerHere ? '#C84B31' : terInfo.stroke) + '" stroke-width="' + (isPlayerHere ? '3' : '2.2') + '"/>');
+          svg.push('<rect x="' + (px - 19) + '" y="' + (py - 19) + '" width="38" height="38" rx="8" fill="' + (isObscured ? '#DDD6C8' : terInfo.fill) + '"/>');
+        } else {
+          svg.push('<circle cx="' + px + '" cy="' + py + '" r="26" fill="' + (isObscured ? '#E6E0D4' : '#FFFDF9') + '" stroke="' + (isPlayerHere ? '#C84B31' : terInfo.stroke) + '" stroke-width="' + (isPlayerHere ? '3' : '2.2') + '"/>');
+          svg.push('<circle cx="' + px + '" cy="' + py + '" r="20" fill="' + (isObscured ? '#DDD6C8' : terInfo.fill) + '"/>');
+        }
+        svg.push(renderTerrainGlyph(loc.terrain, px, py - 1, isObscured ? '#968E80' : terInfo.accent));
       }
-
-      svg.push(renderTerrainGlyph(loc.terrain, px, py - 1, isObscured ? '#968E80' : terInfo.accent));
 
       // 地点名称牌
       var displayName = isObscured ? '未知地点（未探明）' : loc.name;
@@ -1916,13 +1925,14 @@ const __twMapCoreScope = { MapAssets };
     return d.join('');
   }
 
-  // 第 3 层：片区「建筑图」2D 俯视街区建筑群渲染（带屋顶阴影、街道步道、绿植、人物棋子与跨片区出口）
+  // 第 3 层：片区「建筑图」无限网格路线网渲染（与地区图同源逻辑，支持建筑/楼层无限延伸、可复用语义 LOGO 与跨片区出口）
   function renderBuildingSvg(mapData, districtKey, opts) {
     opts = opts || {};
     var selectedKey = opts.selectedKey || '';
     var fogOfWar = opts.fogOfWar !== false;
     var mode = opts.mode || 'play';
-    var vb = opts.viewBox || [0, 0, 1000, 620];
+    var fogEnabled = (mode === 'play' || !!opts.playerMode) && !!fogOfWar;
+    var vb = resolveViewBox(opts.viewBox, [0, 0, 1000, 620]);
 
     var district = findLocation(mapData, districtKey);
     if (!district) {
@@ -1931,14 +1941,45 @@ const __twMapCoreScope = { MapAssets };
     var reg = findLocation(mapData, district.parent);
     var buildings = ensureBuildingsForDistrict(mapData, district.key);
     var bMap = {};
-    for (var bi = 0; bi < buildings.length; bi++) bMap[buildings[bi].key] = buildings[bi];
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (var bi = 0; bi < buildings.length; bi++) {
+      bMap[buildings[bi].key] = buildings[bi];
+      var bpPos = buildings[bi].position || [500, 310];
+      if (bpPos[0] < minX) minX = bpPos[0];
+      if (bpPos[0] > maxX) maxX = bpPos[0];
+      if (bpPos[1] < minY) minY = bpPos[1];
+      if (bpPos[1] > maxY) maxY = bpPos[1];
+    }
+    if (!Number.isFinite(minX)) { minX = 240; maxX = 760; minY = 180; maxY = 440; }
 
     var playerLocKey = getPlayerLocationKey(mapData);
     var actors = (mapData.atlas && mapData.atlas.actors) || [];
     var links = (mapData.atlas && mapData.atlas.links) || [];
     var bLinks = links.filter(function (lk) { return bMap[lk.from] && bMap[lk.to]; });
 
-    // 与本片区相连的相邻片区（渲染在画布边缘，双击可跨片区切换）
+    // 统计站在每个建筑/楼层上的角色
+    var actorsByBld = {};
+    for (var ai = 0; ai < actors.length; ai++) {
+      var ac = actors[ai];
+      var ak = bMap[ac.locationKey] ? ac.locationKey : (ac.locationKey === district.key && buildings[0] ? buildings[0].key : '');
+      if (ak) {
+        if (!actorsByBld[ak]) actorsByBld[ak] = [];
+        actorsByBld[ak].push(ac);
+      }
+    }
+
+    // 计算玩家当前一步可达的相邻建筑/楼层
+    var activePlayerBldKey = bMap[playerLocKey] ? playerLocKey : (playerLocKey === district.key && buildings[0] ? buildings[0].key : '');
+    var reachableMap = {};
+    if (activePlayerBldKey) {
+      for (var rl = 0; rl < bLinks.length; rl++) {
+        var rlk = bLinks[rl];
+        if (rlk.from === activePlayerBldKey) reachableMap[rlk.to] = rlk;
+        else if (rlk.bidirectional && rlk.to === activePlayerBldKey) reachableMap[rlk.from] = rlk;
+      }
+    }
+
+    // 与本片区相连的相邻片区（动态挂在建筑网外围，双击可跨片区切换）
     var neighborDistricts = [];
     for (var nl = 0; nl < links.length; nl++) {
       var lkD = links[nl];
@@ -1951,129 +1992,107 @@ const __twMapCoreScope = { MapAssets };
       }
     }
 
+    var titleText = (reg ? reg.name + ' · ' : '') + district.name + ' · 建筑与楼层路线图（' + buildings.length + ' 处）';
     var svg = [];
-    svg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.join(' ') + '" role="img" aria-label="' + escapeXml(district.name) + ' 建筑群俯视图">');
-    svg.push(renderSceneDefsAndBackdrop(vb, 1000, '', 'warm'));
+    svg.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb.map(function (v) { return Number(v).toFixed(1); }).join(' ') + '" role="img" aria-label="' + escapeXml(district.name) + ' 建筑与楼层路线图">');
+    svg.push(renderGridAndCompass(vb, 1000, titleText));
 
-    // 1. 街区底盘与道路网格（按街区地貌渲染差异化海岸/河川/暗街/拱廊/高架/校园底图）
-    var bpType = detectSceneBlueprint(district);
-    var distAssets = getAssets();
-    var presetGround = (distAssets && typeof distAssets.detectDistrictPreset === 'function')
-      ? distAssets.detectDistrictPreset(district)
-      : null;
-    var bespokeBackdrop = (distAssets && typeof distAssets.renderDistrictTerrainBackdrop === 'function')
-      ? distAssets.renderDistrictTerrainBackdrop(presetGround || bpType)
-      : null;
-
-    if (bespokeBackdrop) {
-      svg.push(bespokeBackdrop);
-    } else {
-      var blockGround = bpType === 'wilderness' ? 'url(#mat-forest)' : (bpType === 'campus' || bpType === 'onsen' || bpType === 'shrine' ? 'url(#mat-grass)' : 'url(#mat-stone)');
-      svg.push('<g aria-hidden="true">');
-      svg.push('<rect x="52" y="56" width="896" height="508" rx="18" fill="' + blockGround + '" opacity="0.52" stroke="#C5BBA8" stroke-width="2"/>');
-      // 主干十字街区大道（柔和低饱和浅灰石板/沥青）
-      svg.push('<rect x="52" y="302" width="896" height="54" fill="url(#mat-asphalt)" opacity="0.72"/>');
-      svg.push('<line x1="68" y1="329" x2="932" y2="329" stroke="#F4EFE4" stroke-width="1.6" stroke-dasharray="14,12" opacity="0.65"/>');
-      svg.push('<rect x="472" y="56" width="52" height="508" fill="url(#mat-asphalt)" opacity="0.64"/>');
-      svg.push('<line x1="498" y1="70" x2="498" y2="550" stroke="#F4EFE4" stroke-width="1.5" stroke-dasharray="14,12" opacity="0.58"/>');
-
-      // 街区角落绿植树冠（营造立体街区氛围）
-      var treeSpots = [[104, 106, 20], [134, 96, 15], [892, 108, 21], [860, 96, 15], [106, 514, 19], [896, 514, 20], [434, 102, 16], [562, 516, 16]];
-      for (var ti = 0; ti < treeSpots.length; ti++) {
-        var ts = treeSpots[ti];
-        svg.push('<circle cx="' + (ts[0] + 3) + '" cy="' + (ts[1] + 4) + '" r="' + ts[2] + '" fill="#1E232A" opacity="0.1"/>');
-        svg.push('<circle cx="' + ts[0] + '" cy="' + ts[1] + '" r="' + ts[2] + '" fill="#93AB82" stroke="#6F8560" stroke-width="1"/>');
-        svg.push('<circle cx="' + (ts[0] - ts[2] * 0.25).toFixed(1) + '" cy="' + (ts[1] - ts[2] * 0.25).toFixed(1) + '" r="' + (ts[2] * 0.48).toFixed(1) + '" fill="#B4C9A4" opacity="0.72"/>');
-      }
-      svg.push('</g>');
-    }
-
-    // 2. 建筑间步道连线
+    // 1. 建筑与楼层间的路线/楼梯/连廊连线（同地区图清晰路线语义）
     svg.push('<g class="layer-building-links">');
     for (var li = 0; li < bLinks.length; li++) {
       var lk = bLinks[li];
       var a = bMap[lk.from], b = bMap[lk.to];
-      var mx = (a.position[0] + b.position[0]) / 2;
-      var my = (a.position[1] + b.position[1]) / 2;
-      svg.push('<line x1="' + a.position[0] + '" y1="' + a.position[1] + '" x2="' + b.position[0] + '" y2="' + b.position[1] + '" stroke="#7E7363" stroke-width="3.2" stroke-dasharray="7,6" stroke-linecap="round" opacity="0.72"/>');
-      if (lk.label) {
-        var lw = Math.max(46, lk.label.length * 10.5 + 14);
-        svg.push('<rect x="' + (mx - lw / 2).toFixed(1) + '" y="' + (my - 10).toFixed(1) + '" width="' + lw + '" height="20" rx="10" fill="#FAF7F0" stroke="#C5B9A5" stroke-width="1"/>');
-        svg.push('<text x="' + mx.toFixed(1) + '" y="' + (my + 4).toFixed(1) + '" text-anchor="middle" font-size="10.5" fill="#5A5043">' + escapeXml(lk.label) + '</text>');
-      }
-    }
-    svg.push('</g>');
+      var x1 = a.position[0], y1 = a.position[1];
+      var x2 = b.position[0], y2 = b.position[1];
+      var mx = Math.round((x1 + x2) / 2), my = Math.round((y1 + y2) / 2);
+      var kindInfo = LINK_KINDS[lk.kind] || LINK_KINDS.path;
+      var isHighlighted = (activePlayerBldKey === a.key && reachableMap[b.key]) || (activePlayerBldKey === b.key && reachableMap[a.key]);
+      var knownEdge = !fogEnabled || a.status === 'visited' || b.status === 'visited';
+      var isStair = lk.kind === 'stairs' || /楼梯|电梯|楼层|上楼|下楼/.test(lk.label || '');
 
-    // 3. 边缘跨片区快捷出口（双击才跳转）
-    svg.push('<g class="layer-cross-districts">');
-    var edgeSlots = [[140, 540], [860, 540], [860, 78], [140, 78]];
-    for (var nd = 0; nd < Math.min(4, neighborDistricts.length); nd++) {
-      var nItem = neighborDistricts[nd];
-      var ep = edgeSlots[nd];
-      var cTxt = '→ ' + nItem.target.name;
-      var cw = Math.max(88, cTxt.length * 11 + 22);
-      svg.push('<g class="cross-district-exit" data-node-key="' + escapeXml(nItem.target.key) + '" data-cross-district="' + escapeXml(nItem.target.key) + '" style="cursor:pointer;">');
-      svg.push('<rect x="' + (ep[0] - cw / 2).toFixed(1) + '" y="' + (ep[1] - 14).toFixed(1) + '" width="' + cw + '" height="28" rx="14" fill="#FAF7F0" stroke="#2F6680" stroke-width="1.4" filter="url(#soft-shadow)"/>');
-      svg.push('<text x="' + ep[0] + '" y="' + (ep[1] + 4) + '" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1F4C61">' + escapeXml(cTxt) + '</text>');
+      svg.push('<g class="map-link-group" data-link-id="' + escapeXml(lk.id) + '">');
+      svg.push('<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="' + (isHighlighted ? '#C84B31' : (isStair ? '#3F7691' : (knownEdge ? '#6B5B45' : '#BDB4A5'))) + '" stroke-width="' + (isHighlighted ? '3.4' : '2.6') + '" stroke-dasharray="' + (isStair ? '4,4' : (kindInfo.dash || (knownEdge ? '' : '4,5'))) + '" stroke-linecap="round"/>');
+      if (lk.label && knownEdge) {
+        var lw = Math.max(48, lk.label.length * 11.5 + 16);
+        svg.push('<rect x="' + (mx - lw / 2) + '" y="' + (my - 11) + '" width="' + lw + '" height="20" rx="10" fill="#FAF6EE" stroke="' + (isHighlighted ? '#D97F6C' : (isStair ? '#7BA5B8' : '#CFC2AC')) + '" stroke-width="1"/>');
+        svg.push('<text x="' + mx + '" y="' + (my + 3) + '" text-anchor="middle" font-size="11" fill="' + (isStair ? '#264D61' : '#5A4D3C') + '">' + escapeXml(lk.label) + '</text>');
+      }
       svg.push('</g>');
     }
     svg.push('</g>');
 
-    // 4. 每栋建筑俯视矢量方块（带立体阴影、屋顶材质与细节、选中高光与人物棋子）
+    // 2. 动态外围跨片区出口标牌（跟随建筑网包围盒自动避让，双击跨片区跳转）
+    svg.push('<g class="layer-cross-districts">');
+    var midX = Math.round((minX + maxX) / 2);
+    var edgeSlots = [
+      [Math.round(minX - 95), Math.round(maxY + 86)],
+      [Math.round(maxX + 95), Math.round(maxY + 86)],
+      [Math.round(maxX + 95), Math.round(minY - 76)],
+      [Math.round(minX - 95), Math.round(minY - 76)],
+      [midX, Math.round(maxY + 102)]
+    ];
+    for (var nd = 0; nd < Math.min(4, neighborDistricts.length); nd++) {
+      var nItem = neighborDistricts[nd];
+      var ep = edgeSlots[nd];
+      var cTxt = '⇄ ' + nItem.target.name;
+      var cw = Math.max(92, cTxt.length * 11.5 + 22);
+      svg.push('<g class="cross-district-exit" data-node-key="' + escapeXml(nItem.target.key) + '" data-cross-district="' + escapeXml(nItem.target.key) + '" role="button" tabindex="0" style="cursor:pointer;">');
+      svg.push('<rect x="' + (ep[0] - cw / 2).toFixed(1) + '" y="' + (ep[1] - 13).toFixed(1) + '" width="' + cw + '" height="26" rx="13" fill="#EBF3F7" stroke="#3F7691" stroke-width="1.4"/>');
+      svg.push('<text x="' + ep[0] + '" y="' + (ep[1] + 4) + '" text-anchor="middle" font-size="11.2" font-weight="600" fill="#264D61">' + escapeXml(cTxt) + '</text>');
+      svg.push('</g>');
+    }
+    svg.push('</g>');
+
+    // 3. 每栋建筑 / 楼层节点（用可复用语义矢量 LOGO 徽章代替圆圈 + 名称牌 + 人物徽章）
+    var bldAssets = getAssets();
     svg.push('<g class="layer-building-nodes">');
     for (var n = 0; n < buildings.length; n++) {
       var bld = buildings[n];
       var bx = bld.position[0], by = bld.position[1];
-      var bw = (bld.footprint && bld.footprint[0]) || 156;
-      var bh = (bld.footprint && bld.footprint[1]) || 84;
-      var rx = bx - bw / 2, ry = by - bh / 2;
-      var roofDetail = bld.roofStyle || (bpType === 'shrine' ? 'shrine-roof' : (bpType === 'canal' || bpType === 'onsen' ? 'pitched-roof' : 'modern-roof'));
-      var roofMat = resolveMaterialFill(bld.roofMaterial || (roofDetail === 'pitched-roof' ? 'terracotta' : 'concrete'), '#D3D4CE');
-
       var isSelected = bld.key === selectedKey;
-      var isPlayerHere = bld.key === playerLocKey || (playerLocKey === district.key && n === 0);
+      var isPlayerHere = bld.key === activePlayerBldKey;
+      var isReachable = !!reachableMap[bld.key];
       var isVisited = bld.status === 'visited' || isPlayerHere;
-      var dimFog = (mode === 'play' && fogOfWar && !isVisited);
+      var isObscured = fogEnabled && !isVisited && !isReachable;
 
-      svg.push('<g class="map-node map-building-node" data-node-key="' + escapeXml(bld.key) + '" data-scale="building" style="cursor:pointer;">');
+      svg.push('<g class="map-node map-building-node' + (isSelected ? ' is-selected' : '') + (isReachable ? ' is-reachable' : '') + '" data-node-key="' + escapeXml(bld.key) + '" data-scale="building" tabindex="0" role="button" aria-label="建筑：' + escapeXml(bld.name) + '" style="cursor:pointer;">');
 
-      // 选中脉冲框
-      if (isSelected) {
-        svg.push('<rect x="' + (rx - 7).toFixed(1) + '" y="' + (ry - 7).toFixed(1) + '" width="' + (bw + 14) + '" height="' + (bh + 14) + '" rx="9" fill="none" stroke="#C84B31" stroke-width="2.6" stroke-dasharray="6,4"/>');
+      if (bldAssets && typeof bldAssets.renderLocationLogo === 'function') {
+        svg.push(bldAssets.renderLocationLogo(bld, bx, by, {
+          tier: 'building',
+          isSelected: isSelected,
+          isPlayerHere: isPlayerHere,
+          isReachable: isReachable,
+          isObscured: isObscured
+        }));
+      } else {
+        svg.push('<rect x="' + (bx - 25) + '" y="' + (by - 25) + '" width="50" height="50" rx="12" fill="#FFFDF9" stroke="' + (isPlayerHere ? '#C84B31' : '#6E5233') + '" stroke-width="2.2"/>');
+        svg.push(renderTerrainGlyph(bld.terrain || 'urban', bx, by - 1, '#5A4D3C'));
       }
 
-      // 建筑主体 + 屋顶细节
-      svg.push('<g filter="url(#scene-shadow)" opacity="' + (dimFog ? '0.68' : '1') + '">');
-      svg.push('<rect x="' + rx.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + bw + '" height="' + bh + '" rx="5" fill="' + roofMat + '" stroke="' + (isPlayerHere ? '#C84B31' : '#585147') + '" stroke-width="' + (isPlayerHere ? '2.4' : '1.6') + '"/>');
-      svg.push(renderRectArchitecturalDetail(roofDetail, rx, ry, bw, bh));
-      svg.push('</g>');
-
       // 底部建筑名称铭牌
-      var tagW = Math.max(96, bld.name.length * 12.2 + 20);
-      var tagY = ry + bh + 7;
-      svg.push('<rect x="' + (bx - tagW / 2).toFixed(1) + '" y="' + tagY.toFixed(1) + '" width="' + tagW + '" height="24" rx="6" fill="#232830" opacity="0.9"/>');
-      svg.push('<text x="' + bx + '" y="' + (tagY + 16).toFixed(1) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#FAF7F0">' + escapeXml(bld.name) + '</text>');
+      var displayName = isObscured ? '未知建筑（未探明）' : bld.name;
+      var tagW = Math.max(96, displayName.length * 13 + 24);
+      svg.push('<rect x="' + (bx - tagW / 2).toFixed(1) + '" y="' + (by + 31) + '" width="' + tagW + '" height="26" rx="7" fill="' + (isPlayerHere ? '#C84B31' : '#252A32') + '" opacity="0.93"/>');
+      svg.push('<text x="' + bx + '" y="' + (by + 48) + '" text-anchor="middle" font-size="12.2" font-weight="600" fill="#FAF6EE">' + escapeXml(displayName) + '</text>');
 
-      // 右上角状态标签
-      var statusBadge = isPlayerHere ? '当前' : (isVisited ? '已探' : '未探');
-      var badgeBg = isPlayerHere ? '#C84B31' : (isVisited ? '#356B45' : '#7A7367');
-      svg.push('<rect x="' + (rx + bw - 32).toFixed(1) + '" y="' + (ry - 10).toFixed(1) + '" width="36" height="17" rx="8.5" fill="' + badgeBg + '"/>');
-      svg.push('<text x="' + (rx + bw - 14).toFixed(1) + '" y="' + (ry + 2).toFixed(1) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#FFFFFF">' + statusBadge + '</text>');
+      // 未访标记（仅在未探索时显示，已探全部简洁清爽）
+      if (!isVisited && !isObscured) {
+        svg.push('<rect x="' + (bx + 15) + '" y="' + (by - 33) + '" width="36" height="17" rx="8.5" fill="#7D7466"/>');
+        svg.push('<text x="' + (bx + 33) + '" y="' + (by - 21) + '" text-anchor="middle" font-size="10" fill="#FAF6EE">未访</text>');
+      }
 
-      // 站在此建筑的主角与 NPC 棋子
-      var hereActors = actors.filter(function (ac) {
-        if (ac.locationKey === bld.key) return true;
-        if (ac.locationKey === district.key && n === 0) return true;
-        return false;
-      });
+      // 站在此建筑/楼层的主角与 NPC 徽章（与地区图样式完全统一）
+      var hereActors = actorsByBld[bld.key] || [];
       for (var ha = 0; ha < hereActors.length; ha++) {
-        var ac = hereActors[ha];
-        var isP = ac.actorKey === 'player';
-        var ax = rx + 18 + ha * 28;
-        var ay = ry - 6;
-        svg.push('<g filter="url(#soft-shadow)">');
-        svg.push('<circle cx="' + ax + '" cy="' + ay + '" r="11" fill="' + (isP ? '#C84B31' : '#2F6680') + '" stroke="#FAF7F0" stroke-width="2"/>');
-        svg.push('<text x="' + ax + '" y="' + (ay + 4) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#FFFFFF">' + escapeXml((ac.displayName || '人').slice(0, 1)) + '</text>');
+        var act = hereActors[ha];
+        var isP = act.actorKey === 'player';
+        if (!isP && isObscured) continue;
+        var badgeY = by - 38 - ha * 22;
+        var bw = Math.max(48, (act.displayName || '人').length * 12 + 20);
+        svg.push('<g class="actor-token">');
+        svg.push('<rect x="' + (bx - bw / 2) + '" y="' + (badgeY - 10) + '" width="' + bw + '" height="20" rx="10" fill="' + (isP ? '#C84B31' : '#2F6680') + '" stroke="#FFFDF9" stroke-width="1.5"/>');
+        svg.push('<text x="' + bx + '" y="' + (badgeY + 4) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#FFFFFF">' + escapeXml(act.displayName || '角色') + '</text>');
         svg.push('</g>');
       }
 
@@ -2081,8 +2100,6 @@ const __twMapCoreScope = { MapAssets };
     }
     svg.push('</g>');
 
-    var titleText = (reg ? reg.name + ' · ' : '') + district.name + ' · 建筑图（双击进入室内）';
-    svg.push(renderSceneHudOverlay(vb, 1000, titleText));
     svg.push('</svg>');
     return svg.join('');
   }
@@ -2889,14 +2906,15 @@ const __twMapCoreScope = { MapAssets };
       mapData.atlas.locations.push(newLoc);
 
       if (neighborLoc && neighborLoc.key !== newLoc.key) {
+        var isFloorLink = /楼梯|电梯|楼层|1楼|2楼|3楼|4楼|天台|地下|[0-9]+F|B[0-9]/i.test(roadName + ' ' + locName);
         mapData.atlas.links.push({
           id: 'link_auto_' + hashSeed(neighborLoc.key + ':' + newLoc.key).toString(36),
           from: neighborLoc.key,
           to: newLoc.key,
-          kind: guessedIndoor ? 'door' : 'path',
-          label: roadName,
+          kind: isFloorLink ? 'stairs' : (guessedIndoor ? 'door' : 'path'),
+          label: isFloorLink && roadName === '相连街巷' ? '楼梯' : roadName,
           bidirectional: true,
-          scope: neighborLoc.parent === newLoc.parent ? 'region' : 'cross'
+          scope: neighborLoc.parent === newLoc.parent ? (targetReg.scale === 'region' ? 'region' : 'building') : 'cross'
         });
       }
 
