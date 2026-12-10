@@ -60,6 +60,12 @@ const uiState = {
   selectedKey: '',
   fogOfWar: true,
   showDataDrawer: false,
+  showRedrawDrawer: false,
+  showSearchDrawer: false,
+  editMode: false,
+  searchQuery: '',
+  searchScope: 'all',
+  pendingDeleteKey: '',
   mobileSheetExpanded: false,
   cameras: {
     world: { cx: 500, cy: 310, zoom: 1 },
@@ -76,6 +82,29 @@ function getContextSafe() {
     return globalThis.SillyTavern?.getContext?.() || null;
   } catch {
     return null;
+  }
+}
+
+function getUserPersonaName() {
+  const ctx = getContextSafe();
+  const fromCtx = (ctx && typeof ctx.name1 === 'string') ? ctx.name1.trim() : '';
+  if (fromCtx && fromCtx !== '主角') return fromCtx;
+  try {
+    if (typeof document !== 'undefined') {
+      const domName = document.querySelector('#your_name')?.value?.trim() || '';
+      if (domName && domName !== '主角') return domName;
+    }
+  } catch {}
+  return '我';
+}
+
+function syncPlayerPersonaName(data) {
+  if (!data || !data.atlas || !Array.isArray(data.atlas.actors)) return;
+  const realName = getUserPersonaName();
+  for (const act of data.atlas.actors) {
+    if (act && act.actorKey === 'player') {
+      act.displayName = realName;
+    }
   }
 }
 
@@ -227,7 +256,7 @@ function createBlankGrowingMap(chatTitle) {
       ],
       links: [],
       actors: [
-        { actorKey: 'player', displayName: '主角', locationKey: 'loc_start' }
+        { actorKey: 'player', displayName: getUserPersonaName(), locationKey: 'loc_start' }
       ]
     },
     scenes: {}
@@ -245,11 +274,16 @@ function buildStarterMap(starterKey, seedOverride) {
 
   if (starterKey === 'japan_bureau') {
     const ck = MapCore.validateMapData(JSON.parse(JSON.stringify(JAPAN_BUREAU_PRESET)));
-    if (ck.ok) return ck.data;
+    if (ck.ok) {
+      syncPlayerPersonaName(ck.data);
+      return ck.data;
+    }
   }
   if (starterKey === 'modern' || starterKey === 'fantasy' || starterKey === 'xianxia' || starterKey === 'cyber') {
     const seed = seedOverride || `${starterKey}-${Date.now().toString().slice(-4)}`;
-    return MapCore.generateMap({ theme: starterKey, size: 'standard', seed });
+    const gen = MapCore.generateMap({ theme: starterKey, size: 'standard', seed });
+    syncPlayerPersonaName(gen);
+    return gen;
   }
   return createBlankGrowingMap(charName);
 }
@@ -300,6 +334,7 @@ function loadMapStateForChat() {
   }
 
   mapData = loaded;
+  syncPlayerPersonaName(mapData);
   alignPointersToPlayer();
   fitCameraToContent('world');
   fitCameraToContent('region');
@@ -367,7 +402,7 @@ function buildAutoInjectPrompt(data) {
   lines.push('');
   lines.push('【输出规范（适配含思维链模型）】');
   lines.push('1. 请勿在 <thought>/<thinking> 思考过程内输出任何地图标记，仅在正式回复最末尾附带。');
-  lines.push('2. 每轮正式回复末尾，用一行标注主角当前所在位置：');
+  lines.push(`2. 每轮正式回复末尾，用一行标注 ${getUserPersonaName()} 当前所在位置：`);
   lines.push('   <map_pos>地点: 当前地点名</map_pos>');
   lines.push('3. 当剧情首次踏入地图里尚未出现的新地点时，在 <map_pos> 之前先附带一行新增声明（直接写自然中文名称与环境说明即可，本地素材库会自动精准匹配 60 套建筑与街区平面图，无需输出坐标）：');
   lines.push('   <map_add>名称: 新地点名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境说明</map_add>');
@@ -663,7 +698,7 @@ function applyTagTextToMap(rawTagText, sourceLabel, force, syncNote = '') {
         notifyHost(`${prefix}未检测到地图标签，回复开头：「${preview}」`, 'warning');
       } else {
         const curLoc = MapCore.findLocation(mapData, MapCore.getPlayerLocationKey(mapData));
-        notifyHost(`${prefix}${syncNote ? syncNote + ' · ' : ''}主角仍在「${curLoc ? curLoc.name : '当前位置'}」，地图已是最新。`, 'success');
+        notifyHost(`${prefix}${syncNote ? syncNote + ' · ' : ''}${getUserPersonaName()} 仍在「${curLoc ? curLoc.name : '当前位置'}」，地图已是最新。`, 'success');
       }
     }
   }
@@ -985,6 +1020,384 @@ function renderCanvas() {
   refs.svgHost.innerHTML = svg;
 }
 
+function jumpToLocationKey(locKey, enterScene = false) {
+  if (!mapData || !locKey) return;
+  const loc = MapCore.findLocation(mapData, locKey);
+  if (!loc || loc.scale === 'world') return;
+
+  const h = MapCore.resolveHierarchyForKey(mapData, loc.key);
+  if (h.regionKey) uiState.activeRegionKey = h.regionKey;
+  if (h.districtKey) uiState.activeDistrictKey = h.districtKey;
+  uiState.selectedKey = loc.key;
+
+  if (loc.scale === 'region') {
+    uiState.viewLayer = 'region';
+    fitCameraToContent('region');
+  } else if (loc.key === h.districtKey && !enterScene) {
+    uiState.activeLocationKey = loc.key;
+    uiState.viewLayer = 'building';
+    MapCore.ensureBuildingsForDistrict(mapData, loc.key);
+    fitCameraToContent('building');
+  } else {
+    uiState.activeLocationKey = loc.key;
+    uiState.viewLayer = enterScene ? 'scene' : 'building';
+    if (uiState.viewLayer === 'building' && uiState.activeDistrictKey) {
+      MapCore.ensureBuildingsForDistrict(mapData, uiState.activeDistrictKey);
+    }
+    fitCameraToContent(uiState.viewLayer);
+  }
+  uiState.showSearchDrawer = false;
+  uiState.mobileSheetExpanded = false;
+  renderAll();
+  notifyHost(`已定位到「${loc.name}」`, 'info');
+}
+
+function getLocationBreadcrumb(loc) {
+  if (!loc || !mapData) return '';
+  if (loc.scale === 'region') return '地区（第 1 层）';
+  const parent = MapCore.findLocation(mapData, loc.parent);
+  if (!parent || parent.scale === 'world') return '地点';
+  if (parent.scale === 'region') return `${parent.name} · 片区`;
+  const grand = MapCore.findLocation(mapData, parent.parent);
+  return `${grand ? grand.name + ' · ' : ''}${parent.name}`;
+}
+
+function findFreeEditorPosition(siblings, anchorPos, isFloorStack = false) {
+  const ax = (anchorPos && Number.isFinite(anchorPos[0])) ? anchorPos[0] : 500;
+  const ay = (anchorPos && Number.isFinite(anchorPos[1])) ? anchorPos[1] : 310;
+  const occupied = (siblings || []).map(s => s.position || [0, 0]);
+  const isClear = (x, y) => occupied.every(p => Math.hypot(p[0] - x, p[1] - y) >= 120);
+
+  if (isFloorStack) {
+    for (let step = 1; step <= 6; step++) {
+      const cy = Math.round(ay - step * 145);
+      if (isClear(ax, cy)) return [ax, cy];
+    }
+    for (let step = 1; step <= 4; step++) {
+      const cy = Math.round(ay + step * 145);
+      if (isClear(ax, cy)) return [ax, cy];
+    }
+  }
+
+  for (let ring = 0; ring < 6; ring++) {
+    const rad = 185 + ring * 95;
+    const steps = 8 + ring * 4;
+    for (let i = 0; i < steps; i++) {
+      const ang = (i / steps) * Math.PI * 2;
+      const cx = Math.round(ax + Math.cos(ang) * rad);
+      const cy = Math.round(ay + Math.sin(ang) * rad);
+      if (isClear(cx, cy)) return [cx, cy];
+    }
+  }
+  return [Math.round(ax + 190), Math.round(ay + 120)];
+}
+
+function movePlayerToLocationKey(locKey) {
+  if (!mapData || !locKey) return;
+  const target = MapCore.findLocation(mapData, locKey);
+  if (!target || target.scale === 'world' || target.scale === 'region') {
+    notifyHost('请先选择一个具体片区或建筑再移动当前位置。', 'warning');
+    return;
+  }
+  mapData.atlas.actors = mapData.atlas.actors || [];
+  let pAct = mapData.atlas.actors.find(a => a && a.actorKey === 'player');
+  if (!pAct) {
+    pAct = { actorKey: 'player', displayName: getUserPersonaName(), locationKey: target.key };
+    mapData.atlas.actors.unshift(pAct);
+  } else {
+    pAct.locationKey = target.key;
+    pAct.displayName = getUserPersonaName();
+  }
+  target.status = 'visited';
+  MapCore.syncHierarchyVisited(mapData);
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已将「${getUserPersonaName()}」当前位置手动调整为「${target.name}」`, 'success');
+}
+
+function updateLocationMeta(locKey, nextName, nextBrief) {
+  if (!mapData || !locKey) return;
+  const loc = MapCore.findLocation(mapData, locKey);
+  if (!loc) return;
+  const cleanName = String(nextName || '').trim();
+  if (!cleanName) {
+    notifyHost('地点名称不能为空。', 'warning');
+    return;
+  }
+  loc.name = cleanName;
+  loc.brief = String(nextBrief || '').trim();
+  if (loc.sceneKey && mapData.scenes && mapData.scenes[loc.sceneKey]) {
+    mapData.scenes[loc.sceneKey].name = cleanName + ' · 平面图';
+  }
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已保存「${cleanName}」的修改`, 'success');
+}
+
+function createManualLocation({ name, brief, connectKey, roadLabel }) {
+  if (!mapData) loadMapStateForChat();
+  const cleanName = String(name || '').trim();
+  if (!cleanName) {
+    notifyHost('请先填写新地点/建筑的名称。', 'warning');
+    return;
+  }
+
+  let scale = 'building';
+  let parentKey = '';
+  let siblings = [];
+  let scope = 'building';
+
+  if (uiState.viewLayer === 'world') {
+    scale = 'region';
+    parentKey = 'world_root';
+    siblings = MapCore.getRegions(mapData);
+    scope = 'world';
+  } else if (uiState.viewLayer === 'region') {
+    scale = 'district';
+    parentKey = uiState.activeRegionKey || (MapCore.getRegions(mapData)[0]?.key || 'world_root');
+    siblings = MapCore.getLocationsInRegion(mapData, parentKey);
+    scope = 'region';
+  } else {
+    scale = 'building';
+    const h = MapCore.resolveHierarchyForKey(mapData, uiState.activeDistrictKey || uiState.selectedKey || MapCore.getPlayerLocationKey(mapData));
+    parentKey = h.districtKey || uiState.activeDistrictKey;
+    if (!parentKey) {
+      notifyHost('当前未选中所属片区，请先进入一个片区再添加建筑/楼层。', 'warning');
+      return;
+    }
+    siblings = MapCore.getBuildingsInDistrict(mapData, parentKey);
+    scope = 'building';
+  }
+
+  const parentObj = MapCore.findLocation(mapData, parentKey);
+  const connectLoc = connectKey ? MapCore.findLocation(mapData, connectKey) : (siblings[siblings.length - 1] || null);
+  const cleanRoad = String(roadLabel || '').trim();
+  const isFloor = scale === 'building' && /楼梯|电梯|楼层|1楼|2楼|3楼|4楼|5楼|天台|地下|[0-9]+F|B[0-9]|RF/i.test(cleanRoad + ' ' + cleanName);
+  const anchorPos = connectLoc && Array.isArray(connectLoc.position) ? connectLoc.position : [500, 310];
+  const pos = findFreeEditorPosition(siblings, anchorPos, isFloor);
+
+  const newKey = `${scale === 'region' ? 'reg' : (scale === 'district' ? 'loc' : 'bld')}_usr_${Date.now().toString(36)}_${Math.floor(Math.random() * 90 + 10)}`;
+  const newLoc = {
+    key: newKey,
+    name: cleanName,
+    scale,
+    status: 'visited',
+    parent: parentKey,
+    position: pos,
+    terrain: (parentObj && parentObj.terrain) || 'urban',
+    brief: String(brief || '').trim() || `手动新增于${parentObj ? parentObj.name : '当前地图'}。`
+  };
+  mapData.atlas.locations.push(newLoc);
+
+  if (scale !== 'region') {
+    const sc = MapCore.generateSceneForLocation(newLoc, mapData, 'usr');
+    mapData.scenes = mapData.scenes || {};
+    mapData.scenes[sc.key] = sc;
+    newLoc.sceneKey = sc.key;
+  }
+
+  if (connectLoc && connectLoc.key !== newLoc.key) {
+    mapData.atlas.links = mapData.atlas.links || [];
+    mapData.atlas.links.push({
+      id: 'link_usr_' + Date.now().toString(36),
+      from: connectLoc.key,
+      to: newLoc.key,
+      kind: isFloor ? 'stairs' : (scale === 'building' ? 'path' : 'road'),
+      label: cleanRoad || (isFloor ? '楼梯' : (scale === 'building' ? '街区步道' : '相连干道')),
+      bidirectional: true,
+      scope
+    });
+  }
+
+  uiState.selectedKey = newLoc.key;
+  if (scale === 'building') uiState.activeLocationKey = newLoc.key;
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  fitCameraToContent(uiState.viewLayer);
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已新增「${cleanName}」并自动生成 LOGO 与平面图！`, 'success');
+}
+
+function addManualLink(fromKey, toKey, labelText) {
+  if (!mapData || !fromKey || !toKey || fromKey === toKey) return;
+  const a = MapCore.findLocation(mapData, fromKey);
+  const b = MapCore.findLocation(mapData, toKey);
+  if (!a || !b) return;
+  mapData.atlas.links = mapData.atlas.links || [];
+  const exists = mapData.atlas.links.some(lk =>
+    (lk.from === fromKey && lk.to === toKey) || (lk.from === toKey && lk.to === fromKey)
+  );
+  if (exists) {
+    notifyHost(`「${a.name}」与「${b.name}」之间已有连线。`, 'warning');
+    return;
+  }
+  const cleanLabel = String(labelText || '').trim() || '相连通道';
+  const isStair = /楼梯|电梯|楼层|上楼|下楼/.test(cleanLabel);
+  const scope = (a.scale === 'region' && b.scale === 'region')
+    ? 'world'
+    : (a.parent === b.parent ? (MapCore.findLocation(mapData, a.parent)?.scale === 'region' ? 'region' : 'building') : 'cross');
+  mapData.atlas.links.push({
+    id: 'link_usr_' + Date.now().toString(36),
+    from: fromKey,
+    to: toKey,
+    kind: isStair ? 'stairs' : (scope === 'building' ? 'path' : 'road'),
+    label: cleanLabel,
+    bidirectional: true,
+    scope
+  });
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已连线：${a.name} ⇄ ${b.name}`, 'success');
+}
+
+function removeManualLink(linkId) {
+  if (!mapData || !linkId) return;
+  const before = (mapData.atlas.links || []).length;
+  mapData.atlas.links = (mapData.atlas.links || []).filter(lk => lk.id !== linkId);
+  if (mapData.atlas.links.length === before) return;
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost('已删除该条连线', 'info');
+}
+
+function deleteManualLocation(locKey) {
+  if (!mapData || !locKey || locKey === 'world_root') return;
+  const target = MapCore.findLocation(mapData, locKey);
+  if (!target) return;
+  if (target.scale === 'region' && MapCore.getRegions(mapData).length <= 1) {
+    notifyHost('至少需要保留 1 个地区，无法删除最后一个地区。', 'warning');
+    return;
+  }
+
+  // 收集要删除的节点及其子孙节点
+  const removeSet = new Set([locKey]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const l of mapData.atlas.locations) {
+      if (l.parent && removeSet.has(l.parent) && !removeSet.has(l.key)) {
+        removeSet.add(l.key);
+        expanded = true;
+      }
+    }
+  }
+
+  const remainingPlayable = mapData.atlas.locations.filter(l => l.scale !== 'world' && l.scale !== 'region' && !removeSet.has(l.key));
+  if (remainingPlayable.length === 0) {
+    notifyHost('地图至少需要保留 1 个可用地点，无法全部删空。', 'warning');
+    return;
+  }
+
+  mapData.atlas.locations = mapData.atlas.locations.filter(l => !removeSet.has(l.key));
+  mapData.atlas.links = (mapData.atlas.links || []).filter(lk => !removeSet.has(lk.from) && !removeSet.has(lk.to));
+  if (mapData.scenes) {
+    for (const k of removeSet) {
+      delete mapData.scenes['scene_' + k];
+    }
+  }
+  const fallbackLoc = remainingPlayable[0];
+  for (const act of (mapData.atlas.actors || [])) {
+    if (removeSet.has(act.locationKey)) {
+      act.locationKey = fallbackLoc.key;
+    }
+  }
+
+  uiState.pendingDeleteKey = '';
+  alignPointersToPlayer();
+  if (uiState.viewLayer === 'scene' && removeSet.has(uiState.activeLocationKey)) {
+    uiState.viewLayer = 'building';
+  }
+  fitCameraToContent(uiState.viewLayer);
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已删除「${target.name}」`, 'success');
+}
+
+function addOrMoveManualNpc(npcName, targetKey) {
+  if (!mapData) return;
+  const clean = String(npcName || '').trim();
+  const loc = MapCore.findLocation(mapData, targetKey);
+  if (!clean || !loc || loc.scale === 'world' || loc.scale === 'region') {
+    notifyHost('请输入人物名字并选中一个具体片区或建筑。', 'warning');
+    return;
+  }
+  if (clean === getUserPersonaName()) {
+    movePlayerToLocationKey(loc.key);
+    return;
+  }
+  mapData.atlas.actors = mapData.atlas.actors || [];
+  const existing = mapData.atlas.actors.find(a => a && a.actorKey !== 'player' && a.displayName === clean);
+  if (existing) {
+    existing.locationKey = loc.key;
+  } else {
+    mapData.atlas.actors.push({
+      actorKey: 'npc_usr_' + Date.now().toString(36),
+      displayName: clean,
+      locationKey: loc.key
+    });
+  }
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost(`已将人物「${clean}」放到「${loc.name}」`, 'success');
+}
+
+function removeManualNpc(actorKey) {
+  if (!mapData || !actorKey || actorKey === 'player') return;
+  mapData.atlas.actors = (mapData.atlas.actors || []).filter(a => a.actorKey !== actorKey);
+  mapData.revision = Number(mapData.revision || 1) + 1;
+  saveMapStateForChat();
+  renderAll();
+  notifyHost('已移除该人物棋子', 'info');
+}
+
+function redrawSceneForCurrentLocation(forcedBlueprintId = null, keepPlotProps = true) {
+  if (!mapData) loadMapStateForChat();
+  const targetKey = uiState.activeLocationKey || uiState.selectedKey || MapCore.getPlayerLocationKey(mapData);
+  const loc = MapCore.findLocation(mapData, targetKey);
+  if (!loc || loc.scale === 'world' || loc.scale === 'region') {
+    notifyHost('请先进入某个具体建筑或地点的「场景平面」再重绘。', 'warning');
+    return;
+  }
+  const prevScene = loc.sceneKey && mapData.scenes ? mapData.scenes[loc.sceneKey] : null;
+  const savedProps = (keepPlotProps && prevScene && Array.isArray(prevScene.elements))
+    ? prevScene.elements.filter(e => e && typeof e.id === 'string' && e.id.includes('_prop_auto_'))
+    : [];
+
+  const nextScene = MapCore.generateSceneForLocation(
+    loc,
+    mapData,
+    'redraw_' + Date.now().toString(36),
+    forcedBlueprintId || null
+  );
+  if (savedProps.length) {
+    for (const sp of savedProps) {
+      if (!nextScene.elements.some(e => e.label === sp.label)) {
+        nextScene.elements.push(sp);
+      }
+    }
+  }
+  mapData.scenes = mapData.scenes || {};
+  mapData.scenes[nextScene.key] = nextScene;
+  loc.sceneKey = nextScene.key;
+  mapData.revision = Number(mapData.revision || 1) + 1;
+
+  uiState.activeLocationKey = loc.key;
+  uiState.viewLayer = 'scene';
+  fitCameraToContent('scene');
+  saveMapStateForChat();
+  renderAll();
+
+  const bpInfo = typeof MapCore.getBlueprintInfo === 'function' ? MapCore.getBlueprintInfo(nextScene.blueprintId) : null;
+  const bpLabel = bpInfo ? bpInfo.label : nextScene.blueprintId;
+  notifyHost(`已按「${bpLabel}」重绘「${loc.name}」并保存到当前聊天！`, 'success');
+}
+
 function renderSidePanel() {
   if (!refs.sidePanel || !mapData) return;
   refs.sidePanel.textContent = '';
@@ -1253,11 +1666,394 @@ function renderSidePanel() {
         el('button', {
           type: 'button',
           className: 'tw-ext-map-btn',
-          textContent: '重置游标（补扫旧剧情）',
+          textContent: '重扫最近16楼',
           onClick: resetFloorCursorForChat
         })
       ])
     ]));
+  }
+
+  // 5. 场景平面「重新绘制 / 切换蓝图」专属面板
+  if (uiState.showRedrawDrawer) {
+    const targetSceneLoc = MapCore.findLocation(mapData, uiState.activeLocationKey || uiState.selectedKey || MapCore.getPlayerLocationKey(mapData));
+    const curScene = targetSceneLoc && targetSceneLoc.sceneKey && mapData.scenes ? mapData.scenes[targetSceneLoc.sceneKey] : null;
+    const curBpInfo = (curScene && typeof MapCore.getBlueprintInfo === 'function')
+      ? MapCore.getBlueprintInfo(curScene.blueprintId)
+      : null;
+    const allBps = typeof MapCore.getAllBlueprintOptions === 'function'
+      ? MapCore.getAllBlueprintOptions()
+      : Object.entries(MapCore.SCENE_BLUEPRINTS || {}).map(([id, v]) => ({ id, label: v.label }));
+
+    const bpSearch = el('input', {
+      type: 'text',
+      className: 'tw-ext-map-input',
+      placeholder: '搜索蓝图（如：快线 / 车站 / 沙滩 / 咖啡 / 实验室 / 夜店）'
+    });
+    const bpSelect = el('select', { id: 'tw-ext-map-redraw-select', className: 'tw-ext-map-input' });
+    const populateBps = kw => {
+      const q = String(kw || '').trim().toLowerCase();
+      const filtered = q ? allBps.filter(b => b.label.toLowerCase().includes(q) || b.id.toLowerCase().includes(q)) : allBps;
+      bpSelect.textContent = '';
+      for (const b of filtered) {
+        bpSelect.appendChild(el('option', { value: b.id, textContent: b.label }));
+      }
+      if (curScene && filtered.some(b => b.id === curScene.blueprintId)) {
+        bpSelect.value = curScene.blueprintId;
+      }
+    };
+    populateBps('');
+    bpSearch.addEventListener('input', () => populateBps(bpSearch.value));
+
+    const chkKeepProps = el('input', { type: 'checkbox', checked: true });
+
+    refs.sidePanel.appendChild(el('div', { id: 'tw-ext-map-redraw-card', className: 'tw-ext-map-card' }, [
+      el('h3', { textContent: '重新绘制场景：' + (targetSceneLoc ? targetSceneLoc.name : '当前地点') }),
+      el('p', {
+        style: 'font-size:11.5px;color:#6E6454;',
+        textContent: '当前模板：' + (curBpInfo ? curBpInfo.label : (curScene?.blueprintId || '未生成'))
+      }),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          id: 'tw-ext-map-btn-redraw-auto',
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+          textContent: '按最新规则智能重绘',
+          onClick: () => redrawSceneForCurrentLocation(null, chkKeepProps.checked)
+        }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          textContent: '收起',
+          onClick: () => {
+            uiState.showRedrawDrawer = false;
+            renderSidePanel();
+          }
+        })
+      ]),
+      el('div', { className: 'tw-ext-map-form-row', style: 'margin-top:8px;' }, [
+        el('label', { textContent: '或手动从 60 套蓝图中挑选指定样式重绘：' }),
+        bpSearch,
+        bpSelect
+      ]),
+      el('label', { style: 'display:flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:#5A5043;' }, [
+        chkKeepProps,
+        el('span', { textContent: '重绘时保留剧情新增的特殊物件' })
+      ]),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          id: 'tw-ext-map-btn-redraw-apply',
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+          textContent: '按所选蓝图重绘',
+          onClick: () => {
+            if (!bpSelect.value) return;
+            redrawSceneForCurrentLocation(bpSelect.value, chkKeepProps.checked);
+          }
+        })
+      ])
+    ]));
+  }
+
+  // 6. 「查找与人物定位」面板（一键回自己 + 全部人物快跳 + 全局搜索地区/片区/建筑）
+  if (uiState.showSearchDrawer) {
+    const pName = getUserPersonaName();
+    const allActors = (mapData.atlas && mapData.atlas.actors) || [];
+    const actorChips = allActors.map(act => {
+      const aLoc = MapCore.findLocation(mapData, act.locationKey);
+      const isMe = act.actorKey === 'player';
+      return el('button', {
+        type: 'button',
+        className: 'tw-ext-map-chip' + (isMe ? ' is-me' : ''),
+        textContent: `${act.displayName || pName}${aLoc ? ' · ' + aLoc.name : ''}`,
+        onClick: () => {
+          if (aLoc) jumpToLocationKey(aLoc.key, false);
+        }
+      });
+    });
+
+    const searchInput = el('input', {
+      id: 'tw-ext-map-search-input',
+      type: 'text',
+      className: 'tw-ext-map-input',
+      placeholder: '搜索地区 / 片区 / 建筑（如：快线、202、暗街、沙滩）',
+      value: uiState.searchQuery || ''
+    });
+
+    const scopeDefs = [
+      ['all', '全部'],
+      ['region', '地区'],
+      ['district', '片区'],
+      ['building', '建筑']
+    ];
+    const scopeRow = el('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;' }, scopeDefs.map(([scId, scLabel]) => (
+      el('button', {
+        type: 'button',
+        className: 'tw-ext-map-btn' + (uiState.searchScope === scId ? ' tw-ext-map-btn-teal' : ''),
+        style: 'min-height:26px;padding:2px 8px;font-size:11.5px;',
+        textContent: scLabel,
+        onClick: () => {
+          uiState.searchScope = scId;
+          renderSearchResults();
+          for (const b of scopeRow.querySelectorAll('button')) {
+            b.classList.toggle('tw-ext-map-btn-teal', b.textContent === scLabel);
+          }
+        }
+      })
+    )));
+
+    const resultList = el('div', { id: 'tw-ext-map-search-results', className: 'tw-ext-map-search-list' });
+    const renderSearchResults = () => {
+      const q = String(uiState.searchQuery || '').trim().toLowerCase();
+      const allLocs = (mapData.atlas && mapData.atlas.locations) || [];
+      const matched = [];
+      for (const l of allLocs) {
+        if (l.scale === 'world') continue;
+        const parentObj = MapCore.findLocation(mapData, l.parent);
+        const tier = l.scale === 'region'
+          ? 'region'
+          : (parentObj && parentObj.scale === 'region' ? 'district' : 'building');
+        if (uiState.searchScope !== 'all' && uiState.searchScope !== tier) continue;
+        const hay = `${l.name} ${l.brief || ''} ${parentObj ? parentObj.name : ''}`.toLowerCase();
+        if (q && !hay.includes(q)) continue;
+        matched.push({ loc: l, tier });
+        if (matched.length >= 40) break;
+      }
+      resultList.textContent = '';
+      if (!matched.length) {
+        resultList.appendChild(el('p', { style: 'font-size:12px;color:#857A6A;padding:6px 2px;', textContent: '没有找到匹配的地点，换个关键词试试。' }));
+        return;
+      }
+      for (const item of matched) {
+        const tierLabel = item.tier === 'region' ? '地区' : (item.tier === 'district' ? '片区' : '建筑');
+        resultList.appendChild(el('button', {
+          type: 'button',
+          className: 'tw-ext-map-search-item',
+          onClick: () => jumpToLocationKey(item.loc.key, false)
+        }, [
+          el('span', { className: 'tw-ext-map-search-name', textContent: item.loc.name }),
+          el('span', { className: 'tw-ext-map-search-meta', textContent: `[${tierLabel}] ${getLocationBreadcrumb(item.loc)}` })
+        ]));
+      }
+    };
+    searchInput.addEventListener('input', () => {
+      uiState.searchQuery = searchInput.value;
+      renderSearchResults();
+    });
+    renderSearchResults();
+
+    refs.sidePanel.insertBefore(el('div', { id: 'tw-ext-map-search-card', className: 'tw-ext-map-card tw-ext-map-card-accent' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:6px;' }, [
+        el('h3', { textContent: '快速查找与定位' }),
+        el('button', {
+          type: 'button',
+          className: 'tw-ext-map-btn',
+          style: 'min-height:26px;padding:2px 8px;font-size:11.5px;',
+          textContent: '关闭',
+          onClick: () => { uiState.showSearchDrawer = false; renderSidePanel(); }
+        })
+      ]),
+      el('div', { style: 'margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          id: 'tw-ext-map-btn-jump-self',
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+          textContent: `回到「${pName}」当前所在（${pLoc ? pLoc.name : '未定位'}）`,
+          onClick: () => {
+            alignPointersToPlayer();
+            if (uiState.viewLayer === 'world') uiState.viewLayer = 'region';
+            fitCameraToContent(uiState.viewLayer);
+            uiState.showSearchDrawer = false;
+            uiState.mobileSheetExpanded = false;
+            renderAll();
+          }
+        })
+      ]),
+      actorChips.length > 1
+        ? el('div', { style: 'margin-top:8px;' }, [
+            el('div', { style: 'font-size:11.5px;color:#6E6454;margin-bottom:4px;', textContent: '全部人物快跳：' }),
+            el('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;' }, actorChips)
+          ])
+        : null,
+      el('div', { className: 'tw-ext-map-form-row', style: 'margin-top:8px;' }, [
+        searchInput,
+        scopeRow,
+        resultList
+      ])
+    ]), refs.sidePanel.children[1] || null);
+  }
+
+  // 7. 手机端可视化「编辑模式」工具卡（改名/简介、手动移位、增删连线、新增/删除地点与 NPC）
+  if (uiState.editMode) {
+    const editTarget = MapCore.findLocation(mapData, uiState.selectedKey) || pLoc;
+    const pName = getUserPersonaName();
+
+    // 7a. 编辑当前选中节点
+    if (editTarget && editTarget.scale !== 'world') {
+      const nameIn = el('input', { id: 'tw-ext-map-edit-name', type: 'text', className: 'tw-ext-map-input', value: editTarget.name || '' });
+      const briefIn = el('textarea', { id: 'tw-ext-map-edit-brief', className: 'tw-ext-map-input', rows: '2', style: 'min-height:48px;resize:vertical;' });
+      briefIn.value = editTarget.brief || '';
+
+      // 同层可连线的其他节点列表
+      const peerCandidates = ((mapData.atlas && mapData.atlas.locations) || []).filter(l => {
+        if (l.key === editTarget.key || l.scale === 'world') return false;
+        if (editTarget.scale === 'region') return l.scale === 'region';
+        return l.parent === editTarget.parent || l.scale === 'district';
+      });
+      const linkTargetSel = el('select', { className: 'tw-ext-map-input' }, peerCandidates.slice(0, 60).map(c => (
+        el('option', { value: c.key, textContent: `${c.name}${c.parent !== editTarget.parent ? '（跨区/片区）' : ''}` })
+      )));
+      const linkLabelIn = el('input', { type: 'text', className: 'tw-ext-map-input', placeholder: '路线名（如：教学楼楼梯 / 街道）' });
+
+      const curLinks = (mapData.atlas.links || []).filter(lk => lk.from === editTarget.key || lk.to === editTarget.key);
+      const linkChipRow = el('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;' }, curLinks.map(lk => {
+        const otherKey = lk.from === editTarget.key ? lk.to : lk.from;
+        const otherLoc = MapCore.findLocation(mapData, otherKey);
+        return el('button', {
+          type: 'button',
+          className: 'tw-ext-map-chip',
+          title: '点击删除此连线',
+          textContent: `× ${(otherLoc && otherLoc.name) || otherKey}${lk.label ? '(' + lk.label + ')' : ''}`,
+          onClick: () => removeManualLink(lk.id)
+        });
+      }));
+
+      const isConfirmDel = uiState.pendingDeleteKey === editTarget.key;
+
+      refs.sidePanel.insertBefore(el('div', { id: 'tw-ext-map-edit-node-card', className: 'tw-ext-map-card tw-ext-map-card-edit' }, [
+        el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:6px;' }, [
+          el('h3', { textContent: '编辑选中：' + editTarget.name }),
+          el('span', { style: 'font-size:11px;color:#9E341E;font-weight:600;', textContent: '可直接在画布拖移节点' })
+        ]),
+        el('div', { className: 'tw-ext-map-form-row' }, [
+          el('label', { textContent: '名称（含 1F/2F/3F/RF 自动亮楼层角标）' }),
+          nameIn
+        ]),
+        el('div', { className: 'tw-ext-map-form-row' }, [
+          el('label', { textContent: '环境简介' }),
+          briefIn
+        ]),
+        el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+          el('button', {
+            id: 'tw-ext-map-btn-edit-save',
+            type: 'button',
+            className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+            textContent: '保存修改',
+            onClick: () => updateLocationMeta(editTarget.key, nameIn.value, briefIn.value)
+          }),
+          editTarget.scale !== 'region'
+            ? el('button', {
+                id: 'tw-ext-map-btn-move-here',
+                type: 'button',
+                className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+                textContent: `把「${pName}」移到这里`,
+                onClick: () => movePlayerToLocationKey(editTarget.key)
+              })
+            : null,
+          el('button', {
+            id: 'tw-ext-map-btn-edit-delete',
+            type: 'button',
+            className: 'tw-ext-map-btn' + (isConfirmDel ? ' tw-ext-map-btn-danger' : ''),
+            textContent: isConfirmDel ? '再点一次确认删除' : '删除此地点',
+            onClick: () => {
+              if (uiState.pendingDeleteKey === editTarget.key) {
+                deleteManualLocation(editTarget.key);
+              } else {
+                uiState.pendingDeleteKey = editTarget.key;
+                renderSidePanel();
+                notifyHost(`再次点击「再点一次确认删除」即可删除「${editTarget.name}」`, 'warning');
+              }
+            }
+          })
+        ]),
+        el('div', { className: 'tw-ext-map-form-row', style: 'margin-top:10px;border-top:1px dashed #DFD4C2;padding-top:8px;' }, [
+          el('label', { textContent: `管理连线（现有 ${curLinks.length} 条，点 × 可删除）` }),
+          curLinks.length ? linkChipRow : el('span', { style: 'font-size:11.5px;color:#8A7E6E;', textContent: '暂无连线' }),
+          peerCandidates.length
+            ? el('div', { style: 'display:flex;flex-direction:column;gap:5px;margin-top:6px;' }, [
+                linkTargetSel,
+                el('div', { style: 'display:flex;gap:6px;' }, [
+                  linkLabelIn,
+                  el('button', {
+                    type: 'button',
+                    className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+                    style: 'flex-shrink:0;',
+                    textContent: '+ 连线',
+                    onClick: () => addManualLink(editTarget.key, linkTargetSel.value, linkLabelIn.value)
+                  })
+                ])
+              ])
+            : null
+        ])
+      ]), refs.sidePanel.children[1] || null);
+    }
+
+    // 7b. 新增地点 / 建筑 / 楼层卡片（跟随当前图层自动适配）
+    const addLayerName = uiState.viewLayer === 'world'
+      ? '新地区（世界图）'
+      : (uiState.viewLayer === 'region' ? '新片区（当前地区图）' : '新建筑 / 楼层（当前建筑图）');
+    const curSiblings = uiState.viewLayer === 'world'
+      ? MapCore.getRegions(mapData)
+      : (uiState.viewLayer === 'region'
+        ? MapCore.getLocationsInRegion(mapData, uiState.activeRegionKey)
+        : MapCore.getBuildingsInDistrict(mapData, uiState.activeDistrictKey));
+    const addNameIn = el('input', { id: 'tw-ext-map-add-name', type: 'text', className: 'tw-ext-map-input', placeholder: uiState.viewLayer === 'building' ? '例如：教学楼4F物理实验室 / 海边咖啡厅' : '输入新地点名称' });
+    const addConnSel = el('select', { className: 'tw-ext-map-input' }, [
+      el('option', { value: '', textContent: '（自动就近摆放，不强行连线）' }),
+      ...curSiblings.map(s => el('option', { value: s.key, textContent: '连接到：' + s.name }))
+    ]);
+    if (editTarget && curSiblings.some(s => s.key === editTarget.key)) {
+      addConnSel.value = editTarget.key;
+    }
+    const addRoadIn = el('input', { type: 'text', className: 'tw-ext-map-input', placeholder: '通道名（如：教学楼楼梯 / 街道，选填）' });
+    const addBriefIn = el('input', { type: 'text', className: 'tw-ext-map-input', placeholder: '一句话环境说明（选填）' });
+
+    // 7c. 快速管理人物棋子
+    const npcNameIn = el('input', { type: 'text', className: 'tw-ext-map-input', placeholder: '新增/移动人物名（如：星见）' });
+    const npcRows = ((mapData.atlas && mapData.atlas.actors) || [])
+      .filter(a => a && a.actorKey !== 'player')
+      .map(a => {
+        const aLoc = MapCore.findLocation(mapData, a.locationKey);
+        return el('button', {
+          type: 'button',
+          className: 'tw-ext-map-chip',
+          textContent: `× ${a.displayName}${aLoc ? '(' + aLoc.name + ')' : ''}`,
+          title: '点击移除该 NPC 棋子',
+          onClick: () => removeManualNpc(a.actorKey)
+        });
+      });
+
+    refs.sidePanel.insertBefore(el('div', { id: 'tw-ext-map-add-node-card', className: 'tw-ext-map-card tw-ext-map-card-edit' }, [
+      el('h3', { textContent: '+ 新增' + addLayerName }),
+      el('div', { className: 'tw-ext-map-form-row' }, [addNameIn, addConnSel, addRoadIn, addBriefIn]),
+      el('div', { style: 'margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;' }, [
+        el('button', {
+          id: 'tw-ext-map-btn-add-create',
+          type: 'button',
+          className: 'tw-ext-map-btn tw-ext-map-btn-primary',
+          textContent: '+ 创建并自动绘图',
+          onClick: () => createManualLocation({
+            name: addNameIn.value,
+            brief: addBriefIn.value,
+            connectKey: addConnSel.value,
+            roadLabel: addRoadIn.value
+          })
+        })
+      ]),
+      el('div', { className: 'tw-ext-map-form-row', style: 'margin-top:10px;border-top:1px dashed #DFD4C2;padding-top:8px;' }, [
+        el('label', { textContent: '人物棋子管理（点 × 可删多余 NPC）' }),
+        npcRows.length ? el('div', { style: 'display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px;' }, npcRows) : null,
+        el('div', { style: 'display:flex;gap:6px;' }, [
+          npcNameIn,
+          el('button', {
+            type: 'button',
+            className: 'tw-ext-map-btn tw-ext-map-btn-teal',
+            style: 'flex-shrink:0;',
+            textContent: '+ 放到选中处',
+            onClick: () => addOrMoveManualNpc(npcNameIn.value, (editTarget && editTarget.key) || pKey)
+          })
+        ])
+      ])
+    ]), refs.sidePanel.children[2] || null);
   }
 }
 
@@ -1332,9 +2128,28 @@ function syncDialogViewportSize() {
 
 function renderAll() {
   if (!mapData) return;
+  syncPlayerPersonaName(mapData);
 
   if (refs.titleText) {
     refs.titleText.textContent = (mapData.meta && mapData.meta.title) || '2D 地图';
+  }
+  if (refs.btnFocus) {
+    refs.btnFocus.textContent = '查找';
+    refs.btnFocus.classList.toggle('tw-ext-map-btn-teal', Boolean(uiState.showSearchDrawer));
+    refs.btnFocus.title = `搜索地区/片区/建筑，或一键回到 ${getUserPersonaName()} / 任意 NPC 位置`;
+  }
+  if (refs.btnEdit) {
+    refs.btnEdit.textContent = uiState.editMode ? '完成编辑' : '编辑';
+    refs.btnEdit.classList.toggle('tw-ext-map-btn-primary', Boolean(uiState.editMode));
+  }
+  if (refs.canvasWrap) {
+    refs.canvasWrap.classList.toggle('is-editing', Boolean(uiState.editMode && uiState.viewLayer !== 'scene'));
+  }
+  if (refs.editBanner) {
+    refs.editBanner.hidden = !(uiState.editMode && uiState.viewLayer !== 'scene');
+  }
+  if (refs.btnRedrawFloat) {
+    refs.btnRedrawFloat.hidden = uiState.viewLayer !== 'scene';
   }
   if (refs.tabWorld) refs.tabWorld.setAttribute('aria-selected', String(uiState.viewLayer === 'world'));
   if (refs.tabRegion) refs.tabRegion.setAttribute('aria-selected', String(uiState.viewLayer === 'region'));
@@ -1444,6 +2259,7 @@ function bindFabDragAndClick(fab) {
 
 function bindCanvasInteractions(svgHost) {
   let pan = null;
+  let nodeDrag = null;
   let pendingTap = null;
   let rafId = null;
   const activeTouch = {};
@@ -1595,6 +2411,7 @@ function bindCanvasInteractions(svgHost) {
         gestureBlockUntil = Date.now() + 380;
         pendingTap = null;
         pan = null;
+        nodeDrag = null;
         svgHost.classList.remove('is-panning');
         const pA = activeTouch[tIds[0]], pB = activeTouch[tIds[1]];
         const svgElP = svgHost.querySelector('svg');
@@ -1643,6 +2460,29 @@ function bindCanvasInteractions(svgHost) {
     if (!rect.width || !rect.height) return;
     const vb = computeLayerViewBox(uiState.viewLayer);
     const cam = getCamera(uiState.viewLayer);
+
+    // 编辑模式下按住节点可直接单指拖动摆位（世界图/地区图/建筑图均支持）
+    if (uiState.editMode && uiState.viewLayer !== 'scene' && nodeEl) {
+      const dragKey = nodeEl.getAttribute('data-node-key');
+      const dragLoc = dragKey ? MapCore.findLocation(mapData, dragKey) : null;
+      if (dragLoc && Array.isArray(dragLoc.position)) {
+        nodeDrag = {
+          id: e.pointerId,
+          loc: dragLoc,
+          sx: e.clientX,
+          sy: e.clientY,
+          origX: Number(dragLoc.position[0] || 0),
+          origY: Number(dragLoc.position[1] || 0),
+          sxRatio: vb[2] / rect.width,
+          syRatio: vb[3] / rect.height,
+          started: false
+        };
+        pan = null;
+        e.preventDefault();
+        return;
+      }
+    }
+
     pan = {
       id: e.pointerId,
       sx: e.clientX,
@@ -1687,6 +2527,23 @@ function bindCanvasInteractions(svgHost) {
       }
     }
 
+    if (nodeDrag && e.pointerId === nodeDrag.id) {
+      const ndx = e.clientX - nodeDrag.sx;
+      const ndy = e.clientY - nodeDrag.sy;
+      if (!nodeDrag.started) {
+        if (Math.hypot(ndx, ndy) <= 8) return;
+        nodeDrag.started = true;
+        pendingTap = null;
+        uiState.selectedKey = nodeDrag.loc.key;
+      }
+      nodeDrag.loc.position = [
+        Math.round(nodeDrag.origX + ndx * nodeDrag.sxRatio),
+        Math.round(nodeDrag.origY + ndy * nodeDrag.syRatio)
+      ];
+      sched();
+      return;
+    }
+
     if (!pan || e.pointerId !== pan.id) return;
     const dx = e.clientX - pan.sx;
     const dy = e.clientY - pan.sy;
@@ -1715,6 +2572,18 @@ function bindCanvasInteractions(svgHost) {
       }
     }
 
+    const wasNodeDrag = Boolean(nodeDrag && nodeDrag.id === e.pointerId && nodeDrag.started);
+    if (nodeDrag && e.pointerId === nodeDrag.id) {
+      const movedLoc = nodeDrag.loc;
+      nodeDrag = null;
+      if (wasNodeDrag && !isCancel) {
+        mapData.revision = Number(mapData.revision || 1) + 1;
+        saveMapStateForChat();
+        renderAll();
+        notifyHost(`已保存「${movedLoc.name}」的新位置`, 'success');
+      }
+    }
+
     const wasPanning = Boolean(pan && pan.id === e.pointerId && pan.started);
     if (pan && e.pointerId === pan.id) {
       pan = null;
@@ -1726,7 +2595,7 @@ function bindCanvasInteractions(svgHost) {
       pendingTap = null;
       const dist = Math.hypot(e.clientX - tapToRun.sx, e.clientY - tapToRun.sy);
       const remainingTouches = Object.keys(activeTouch).length;
-      if (!isCancel && !wasPanning && !hadMultiTouch && remainingTouches === 0 && dist <= 10 && Date.now() >= gestureBlockUntil) {
+      if (!isCancel && !wasPanning && !wasNodeDrag && !hadMultiTouch && remainingTouches === 0 && dist <= 10 && Date.now() >= gestureBlockUntil) {
         handleCanvasTap(tapToRun, e.clientX, e.clientY);
       }
     }
@@ -1847,13 +2716,42 @@ function mountMainOverlay() {
     onChange: e => { uiState.fogOfWar = e.target.checked; renderCanvas(); }
   });
   const btnFocus = el('button', {
+    id: 'tw-ext-map-btn-focus',
     type: 'button',
     className: 'tw-ext-map-btn',
-    textContent: '回到主角',
+    textContent: '查找',
     onClick: () => {
-      alignPointersToPlayer();
-      if (uiState.viewLayer === 'world') uiState.viewLayer = 'region';
-      fitCameraToContent(uiState.viewLayer);
+      uiState.showSearchDrawer = !uiState.showSearchDrawer;
+      if (uiState.showSearchDrawer) {
+        uiState.showDataDrawer = false;
+        uiState.showRedrawDrawer = false;
+        uiState.mobileSheetExpanded = true;
+      }
+      renderAll();
+      if (uiState.showSearchDrawer && refs.sidePanel) {
+        refs.sidePanel.scrollTop = 0;
+        document.getElementById('tw-ext-map-search-input')?.focus?.();
+      }
+    }
+  });
+  const btnEdit = el('button', {
+    id: 'tw-ext-map-btn-edit',
+    type: 'button',
+    className: 'tw-ext-map-btn',
+    textContent: '编辑',
+    title: '开启/关闭手机端可视化改图模式（拖动节点、增删地点/楼层/连线与手动定位）',
+    onClick: () => {
+      uiState.editMode = !uiState.editMode;
+      uiState.pendingDeleteKey = '';
+      if (uiState.editMode) {
+        uiState.showSearchDrawer = false;
+        uiState.showDataDrawer = false;
+        uiState.showRedrawDrawer = false;
+        uiState.mobileSheetExpanded = true;
+        notifyHost('已开启编辑模式：按住节点可拖动位置，下方可改名、新增楼层/地点或连线。', 'info');
+      } else {
+        notifyHost('已退出编辑模式并锁定节点防误触。', 'info');
+      }
       renderAll();
     }
   });
@@ -1867,10 +2765,15 @@ function mountMainOverlay() {
   const btnDataToggle = el('button', {
     type: 'button',
     className: 'tw-ext-map-btn',
-    textContent: '预设/存档',
+    textContent: '存档',
+    title: '切换预设地图与 JSON 导入/导出',
     onClick: () => {
       uiState.showDataDrawer = !uiState.showDataDrawer;
-      if (uiState.showDataDrawer) uiState.mobileSheetExpanded = true;
+      if (uiState.showDataDrawer) {
+        uiState.showRedrawDrawer = false;
+        uiState.showSearchDrawer = false;
+        uiState.mobileSheetExpanded = true;
+      }
       renderSidePanel();
       if (uiState.showDataDrawer && refs.sidePanel) {
         refs.sidePanel.scrollTop = refs.sidePanel.scrollHeight;
@@ -1886,6 +2789,7 @@ function mountMainOverlay() {
     el('div', { className: 'tw-ext-map-subbar-group' }, [
       el('label', { className: 'tw-ext-map-fog-label' }, [chkFog, el('span', { textContent: '迷雾' })]),
       btnFocus,
+      btnEdit,
       btnScan,
       btnDataToggle
     ]),
@@ -1894,7 +2798,33 @@ function mountMainOverlay() {
 
   const svgHost = el('div', { className: 'tw-ext-map-svg-host' });
   const toastBox = el('div', { id: 'tw-ext-map-toast', className: 'tw-ext-map-toast', role: 'status', 'aria-live': 'polite' });
-  const canvasWrap = el('div', { className: 'tw-ext-map-canvas-wrap' }, [svgHost, toastBox]);
+  const editBanner = el('div', {
+    id: 'tw-ext-map-edit-banner',
+    className: 'tw-ext-map-edit-banner',
+    textContent: '编辑模式：按住节点可拖动摆位',
+    hidden: true
+  });
+  const btnRedrawFloat = el('button', {
+    id: 'tw-ext-map-btn-redraw-float',
+    type: 'button',
+    className: 'tw-ext-map-redraw-float',
+    textContent: '重绘场景',
+    title: '按最新规则智能重绘或手动切换 60 套蓝图重画当前场景',
+    hidden: true,
+    onClick: () => {
+      uiState.showRedrawDrawer = !uiState.showRedrawDrawer;
+      if (uiState.showRedrawDrawer) {
+        uiState.showDataDrawer = false;
+        uiState.showSearchDrawer = false;
+        uiState.mobileSheetExpanded = true;
+      }
+      renderSidePanel();
+      if (uiState.showRedrawDrawer && refs.sidePanel) {
+        refs.sidePanel.scrollTop = refs.sidePanel.scrollHeight;
+      }
+    }
+  });
+  const canvasWrap = el('div', { className: 'tw-ext-map-canvas-wrap' }, [svgHost, editBanner, toastBox, btnRedrawFloat]);
   const sidePanel = el('aside', { className: 'tw-ext-map-side' });
   const body = el('div', { className: 'tw-ext-map-body' }, [canvasWrap, sidePanel]);
 
@@ -1923,8 +2853,8 @@ function mountMainOverlay() {
   mountHost.appendChild(backdrop);
 
   Object.assign(refs, {
-    root: null, fab, backdrop, titleText, injectBadge, btnScan,
-    tabWorld, tabRegion, tabBuilding, tabScene, btnZoomPct, svgHost, toastBox, sidePanel, statusText, btnClose
+    root: null, fab, backdrop, titleText, injectBadge, btnFocus, btnEdit, btnScan, btnRedrawFloat,
+    tabWorld, tabRegion, tabBuilding, tabScene, btnZoomPct, svgHost, canvasWrap, editBanner, toastBox, sidePanel, statusText, btnClose
   });
 
   bindFabDragAndClick(fab);

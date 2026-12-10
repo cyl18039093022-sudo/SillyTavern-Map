@@ -657,7 +657,7 @@ const __twMapAssetsScope = {};
     { id: 'ferris_park', label: '海滨摩天轮公园', mood: 'warm', keywords: ['摩天轮', '游乐园', '海滨公园', '主题公园', '游乐场'], suffixes: ['摩天轮', '游乐园', '公园'] },
     { id: 'sea_bridge', label: '跨海大桥引桥', mood: 'cool', keywords: ['跨海大桥', '引桥', '高架桥', '大桥'], suffixes: ['大桥', '引桥', '高架桥'] },
     { id: 'container_warehouse', label: '集装箱码头仓库', mood: 'neutral', keywords: ['集装箱', '货场', '码头仓库', '物流库', '旧河港仓库', '仓库'], suffixes: ['货场', '仓库'] },
-    { id: 'metro_platform', label: '地铁站台 / 电车站', mood: 'neutral', keywords: ['地铁', '站台', '检票', '电车站', '巴士站', '新干线站'], suffixes: ['站台', '地铁站', '电车站', '车站'] },
+    { id: 'metro_platform', label: '地铁站台 / 快线车站', mood: 'neutral', keywords: ['地铁', '站台', '检票', '电车站', '巴士站', '新干线站', '快线', '快线站', '轻轨', '城轨', '高铁', '火车站', '列车', '月台', '候车', '站厅', '总站'], suffixes: ['站台', '地铁站', '电车站', '快线站', '轻轨站', '高铁站', '火车站', '巴士站', '车站', '总站', '线站', '月台'] },
 
     // 七、海边与海岸设施
     { id: 'beach_swim', label: '海水浴场沙滩', mood: 'warm', keywords: ['海水浴场', '沙滩', '海滩', '阳光海岸', '海边浴场'], suffixes: ['沙滩', '海滩', '浴场'] },
@@ -1025,9 +1025,11 @@ const __twMapAssetsScope = {};
       addR('sh', 'wall', 'metal', 'shutter-door', 440, 375, 230, 34, '仓库装卸卷帘门');
     } else if (bpId === 'metro_platform') {
       addZ('floor', 'tile', room.x, room.y, room.w, room.h);
-      addR('rail', 'terrain', 'rail', 'rail-track', 92, 82, 616, 86, '列车轨道与屏蔽门');
+      addR('rail', 'terrain', 'rail', 'rail-track', 92, 82, 616, 86, '快线/列车轨道与屏蔽门');
+      addR('bench', 'furniture', 'wood', 'low-tea-table', 140, 205, 190, 74, '站台候车长椅区');
+      addR('dir', 'decoration', 'glass', 'mall-directory', 495, 212, 130, 56, '列车时刻与线路导览屏');
       addR('gate', 'furniture', 'metal', 'ticket-gates', 140, 330, 340, 78, '自动检票闸机排');
-      addR('vend', 'furniture', 'metal', 'vending-machine', 540, 335, 130, 68, '站台贩卖机与导览');
+      addR('vend', 'furniture', 'metal', 'vending-machine', 540, 335, 130, 68, '站台贩卖机与自助售票');
     } else if (bpId === 'beach_swim') {
       indoor = false;
       addZ('sea', 'ocean', 20, 20, 760, 195);
@@ -1273,7 +1275,7 @@ const __twMapAssetsScope = {};
     if (/钱汤|澡堂|温泉|风吕|旅馆/.test(n)) return 'onsen_bath';
     if (/神社|鸟居|社林|剑道|道场|枯山水|庭院/.test(n)) return 'shrine_dojo';
     if (/实验室|解析|整备库|观测站|观测穹顶|重工|厂房|烂尾楼|营地/.test(n)) return 'lab_hangar';
-    if (/地铁|站台|新干线总站|电车站/.test(n)) return 'metro_train';
+    if (/地铁|站台|新干线总站|电车站|快线|轻轨|高铁|火车站|车站|线站|月台/.test(n)) return 'metro_train';
     if (/购物中心|百货|商厦|写字楼|商圈|酒店|套房|标间|主题房|车站商业/.test(n)) {
       return isRegionTier ? 'station_cbd' : 'mall_tower';
     }

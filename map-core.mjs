@@ -488,7 +488,7 @@ const __twMapCoreScope = { MapAssets };
     if (/旧街|下町|运河|水街|铁桥|城东/.test(text)) return 'canal';
     if (/古都|古建筑|石板街|社林|神社|宗门|议事殿|残殿/.test(text)) return 'oldtown_shrine';
     if (/住宅|公寓|社区|小区|浅草/.test(text)) return 'residential';
-    if (/车站|新干线|地铁|换乘|商业区|集市|广场/.test(text)) return 'station';
+    if (/车站|新干线|地铁|快线|轻轨|高铁|火车|线站|月台|换乘|商业区|集市|广场/.test(text)) return 'station';
     if (/险境|冰谷|雪山|原始森林|林间|神秘岛|荒原|裂隙|洞/.test(text)) return 'wild_danger';
     return null;
   }
@@ -3078,7 +3078,9 @@ const __twMapCoreScope = { MapAssets };
       var nf = parsePipeFields(npcMatch[1]);
       var npcName = (nf['角色'] || nf['人物'] || nf['名称'] || nf['npc'] || nf['name'] || nf._first || '').trim();
       var npcLocToken = (nf['地点'] || nf['位置'] || nf['location'] || '').trim();
-      if (!npcName || /^(?:主角|玩家|我|user|\{\{user\}\})$/i.test(npcName)) continue;
+      var pActorNow = ((mapData.atlas && mapData.atlas.actors) || []).filter(function (a) { return a && a.actorKey === 'player'; })[0];
+      var pRealName = pActorNow && pActorNow.displayName ? String(pActorNow.displayName).trim() : '';
+      if (!npcName || /^(?:主角|玩家|我|user|\{\{user\}\})$/i.test(npcName) || (pRealName && npcName === pRealName)) continue;
 
       var npcTargetLoc = findLocationByNameOrKey(mapData, npcLocToken, false) || report.movedTo || playerLoc;
       if (!npcTargetLoc || npcTargetLoc.scale === 'world' || npcTargetLoc.scale === 'region') continue;
@@ -3234,6 +3236,29 @@ const __twMapCoreScope = { MapAssets };
     THEMES: THEMES,
     getAssets: getAssets,
     getBlueprintInfo: getBlueprintInfo,
+    getAllBlueprintOptions: function () {
+      var list = [];
+      var seen = {};
+      var assets = getAssets();
+      if (assets && Array.isArray(assets.BLUEPRINT_CATALOG)) {
+        for (var i = 0; i < assets.BLUEPRINT_CATALOG.length; i++) {
+          var it = assets.BLUEPRINT_CATALOG[i];
+          if (!seen[it.id]) {
+            seen[it.id] = true;
+            list.push({ id: it.id, label: it.label });
+          }
+        }
+      }
+      var baseKeys = Object.keys(SCENE_BLUEPRINTS);
+      for (var j = 0; j < baseKeys.length; j++) {
+        var bk = baseKeys[j];
+        if (!seen[bk]) {
+          seen[bk] = true;
+          list.push({ id: bk, label: SCENE_BLUEPRINTS[bk].label });
+        }
+      }
+      return list;
+    },
     detectSceneBlueprint: detectSceneBlueprint,
     hashSeed: hashSeed,
     createRng: createRng,

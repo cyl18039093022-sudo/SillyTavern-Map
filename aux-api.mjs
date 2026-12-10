@@ -200,17 +200,20 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
   const pReg = pLoc ? MapCore.findLocation(mapData, pLoc.parent) : null;
   const regions = MapCore.getRegions(mapData);
 
+  const actors = (mapData && mapData.atlas && mapData.atlas.actors) || [];
+  const playerActor = actors.find(a => a && a.actorKey === 'player');
+  const playerName = (playerActor && playerActor.displayName && playerActor.displayName.trim()) || '我';
+
   const mapLines = [];
   mapLines.push(`世界图名：${(mapData.meta && mapData.meta.title) || '当前旅程舆图'}`);
   if (pLoc) {
-    mapLines.push(`主角当前登记位置：${pReg ? `${pReg.name} / ` : ''}${pLoc.name}`);
+    mapLines.push(`${playerName}当前登记位置：${pReg ? `${pReg.name} / ` : ''}${pLoc.name}`);
     const nbs = MapCore.getConnectedNeighbors(mapData, pLoc.key);
     if (nbs.length) {
       mapLines.push('当前相邻地点：' + nbs.map(n => n.target.name).join('、'));
     }
   }
 
-  const actors = (mapData && mapData.atlas && mapData.atlas.actors) || [];
   const npcList = actors.filter(a => a && a.actorKey !== 'player');
   if (npcList.length) {
     mapLines.push('当前已登记 NPC 位置：' + npcList.slice(0, 14).map(a => {
@@ -250,7 +253,7 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
 
   const systemPrompt = [
     '你是 2D 角色卡地图的静默后台增量状态整理员。',
-    '你的唯一任务是阅读「当前地图状态」和「新增未读剧情楼层」，按时间顺序提炼出最终的地点新增、场景变化、人物位置与主角最终落点，并只输出标准地图标签。',
+    `你的唯一任务是阅读「当前地图状态」和「新增未读剧情楼层」，按时间顺序提炼出最终的地点新增、场景变化、人物位置与「${playerName}」最终落点，并只输出标准地图标签。`,
     '严格规则：',
     '0. 若你是思考模型，请把思考过程控制在两三句以内，立刻输出标准标签行，不要长篇推演。',
     '1. 绝对不要续写剧情、不要解释分析，只输出标签行。',
@@ -258,13 +261,13 @@ export function buildAuxExtractionMessages(MapCore, mapData, recentMessages) {
     '   <map_add>名称: 新地点或建筑名 | 所属: 地区名 | 片区: 所属片区名(具体建筑选填) | 相连: 相邻已有地点名 | 简介: 一句话环境与状态说明</map_add>',
     '3. 若某场景新出现显著异变点、机关或关键物件，按需附带（样式写自然中文物件名即可，如深渊裂隙/魔法阵/警戒线/培养舱/遮阳伞/贩卖机/沙发/手术台）：',
     '   <map_prop>名称: 物件名 | 样式: 自然中文物件类型 | 位置: 中央/左上/右上/左下/右下 | 地点: 所在地点名</map_prop>',
-    '4. 若有明确名字的同伴或重要 NPC 在本段剧情中出现或移动到了某地点，按需附带（不要把主角自己写成 map_npc）：',
+    `4. 若有明确名字的同伴或重要 NPC 在本段剧情中出现或移动到了某地点，按需附带（不要把「${playerName}」自己写成 map_npc）：`,
     '   <map_npc>角色: 角色名 | 地点: 所在地点名</map_npc>',
     '5. 若某处地点发生了明显环境变化（如受损、封锁、异变降临），可按需更新其状态简介：',
     '   <map_note>地点: 地点名 | 简介: 更新后的简短环境状态</map_note>',
-    '6. 最后必须输出一行主角在本段剧情结束时的最终所在位置：',
-    '   <map_pos>地点: 主角最终地点名</map_pos>',
-    '7. 若主角只是回忆、口头提及某地而未实际前往，保持原当前位置即可。'
+    `6. 最后必须输出一行「${playerName}」在本段剧情结束时的最终所在位置：`,
+    '   <map_pos>地点: 最终地点名</map_pos>',
+    `7. 若「${playerName}」只是回忆、口头提及某地而未实际前往，保持原当前位置即可。`
   ].join('\n');
 
   const userPrompt = [
