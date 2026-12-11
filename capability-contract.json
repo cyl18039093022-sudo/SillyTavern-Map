@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "minimum": {
-    "sillytavern": "1.14.0",
+    "sillytavern": "1.12.0",
     "tavernHelper": null
   },
   "requirements": [
@@ -13,25 +13,25 @@
       "fallback": null
     },
     {
-      "id": "extension-prompt-injection",
+      "id": "extension-prompt-injector",
       "owner": "sillytavern",
       "symbol": "SillyTavern.getContext().setExtensionPrompt",
       "required": false,
-      "fallback": "Logs a warning once and keeps rendering existing <dream_option> blocks without automatic prompt injection."
+      "fallback": "自动注入提示词功能降级为手动复制规则文本"
     },
     {
-      "id": "raw-polish-generation",
+      "id": "chat-metadata-persistence",
       "owner": "sillytavern",
-      "symbol": "SillyTavern.getContext().generateRaw",
+      "symbol": "SillyTavern.getContext().saveMetadata",
       "required": false,
-      "fallback": "Users can switch the polish channel to custom OpenAI-compatible secondary API in extension settings."
+      "fallback": "降级使用浏览器本地按聊天隔离的 localStorage 存档"
     },
     {
-      "id": "lifecycle-hooks",
+      "id": "settings-persistence",
       "owner": "sillytavern",
-      "symbol": "manifest.hooks",
+      "symbol": "SillyTavern.getContext().saveSettingsDebounced",
       "required": false,
-      "fallback": "Falls back to idempotent DOM-ready initialization on SillyTavern 1.14–1.16 (hot disable requires reload on those versions)."
+      "fallback": "设置改动仅在当前会话生效并写入本地缓存"
     }
   ]
 }
