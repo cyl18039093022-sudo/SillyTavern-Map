@@ -1,903 +1,691 @@
-/* SillyTavern 原生扩展「地图」样式表（严格限定命名空间，不污染酒馆宿主样式） */
+/* Dream Action Options v1.1.0 - Native SillyTavern Extension Styles
+ * Mobile-first Ensemble Director Q&A Panel + Classic Option Cards
+ * Two minimal skins: "tavern" (follows SillyTavern theme) and "light" (minimal light).
+ */
 
-/* 隐藏聊天楼层里未被转义的原始地图自定义标签 */
-.tw-ext-map-hide-tags map_pos,
-.tw-ext-map-hide-tags map_add,
-.tw-ext-map-hide-tags map_prop,
-.tw-ext-map-hide-tags map_npc,
-.tw-ext-map-hide-tags map_note,
-.tw-ext-map-hide-tags .tw-ext-map-hidden-tag {
+.dao-hidden-raw {
   display: none !important;
 }
 
-/* 扩展设置抽屉内控件（强制防酒馆全局 .menu_button 压窄成竖排单字） */
-#tw-ext-map-settings .tw-ext-map-set-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 8px 2px 12px 2px;
-}
+.dao-panel {
+  --dao-bg: var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.74));
+  --dao-surface: color-mix(in srgb, var(--dao-bg) 86%, white 6%);
+  --dao-surface-hover: color-mix(in srgb, var(--dao-bg) 74%, var(--dao-accent) 16%);
+  --dao-surface-active: color-mix(in srgb, var(--dao-bg) 68%, var(--dao-accent) 24%);
+  --dao-border: var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.28));
+  --dao-text: var(--SmartThemeBodyColor, #e8e6ec);
+  --dao-muted: color-mix(in srgb, var(--dao-text) 64%, transparent);
+  --dao-accent: var(--SmartThemeEmColor, #8ea8db);
+  --dao-pill-bg: color-mix(in srgb, var(--dao-text) 8%, transparent);
+  --dao-input-bg: color-mix(in srgb, var(--dao-bg) 92%, black 12%);
 
-#tw-ext-map-settings .tw-ext-map-set-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-#tw-ext-map-settings .tw-ext-map-check {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-#tw-ext-map-settings .tw-ext-map-check input[type="checkbox"] {
-  flex: 0 0 auto;
-  margin-top: 2px;
-}
-
-#tw-ext-map-settings .tw-ext-map-select {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
   box-sizing: border-box;
-}
-
-#tw-ext-map-settings .menu_button {
-  width: auto !important;
-  min-width: max-content !important;
-  max-width: 100% !important;
-  flex: 0 0 auto !important;
-  white-space: nowrap !important;
-  word-break: keep-all !important;
-  writing-mode: horizontal-tb !important;
-  padding: 6px 12px !important;
-  min-height: 36px !important;
-  height: auto !important;
-  line-height: 1.3 !important;
-  margin: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-#tw-ext-map-settings .tw-ext-map-set-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-#tw-ext-map-settings .tw-ext-map-set-actions .menu_button {
-  flex: 1 1 128px !important;
-}
-
-#tw-ext-map-settings .tw-ext-map-set-hint {
-  font-size: 12px;
-  opacity: 0.8;
-  line-height: 1.45;
-  margin: 0;
-}
-
-#tw-ext-map-settings .tw-ext-map-subbox {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(160, 168, 184, 0.28);
-  background: rgba(120, 128, 145, 0.08);
-}
-
-#tw-ext-map-settings .tw-ext-map-subbox[hidden] {
-  display: none !important;
-}
-
-#tw-ext-map-settings .tw-ext-map-set-col {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-#tw-ext-map-settings .tw-ext-map-set-col > label {
-  font-size: 12.5px;
-  font-weight: 600;
-  opacity: 0.92;
-}
-
-#tw-ext-map-settings .tw-ext-map-inline-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-  width: 100%;
-}
-
-#tw-ext-map-settings .tw-ext-map-btn-pair {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  width: 100%;
-}
-
-#tw-ext-map-settings .tw-ext-map-btn-pair .menu_button {
-  flex: 1 1 110px !important;
-}
-
-#tw-ext-map-settings .tw-ext-map-full-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 12.5px;
-}
-
-#tw-ext-map-settings .tw-ext-map-flex-input {
-  flex: 1;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 12.5px;
-}
-
-#tw-ext-map-settings .tw-ext-map-aux-status {
-  font-size: 12px;
-  line-height: 1.4;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(120, 128, 145, 0.14);
-}
-
-#tw-ext-map-settings .tw-ext-map-aux-status.is-ok {
-  background: rgba(53, 128, 76, 0.22);
-  color: #9CE0B0;
-}
-
-#tw-ext-map-settings .tw-ext-map-aux-status.is-err {
-  background: rgba(185, 58, 44, 0.24);
-  color: #FFB2A8;
-}
-
-/* 顶层悬浮球与原生 <dialog> 弹窗（挂载于 <html> + 浏览器 Top Layer，免疫任何 body 44px 截断、overflow 与 z-index） */
-#tw-ext-map-fab,
-#tw-ext-map-fab *,
-#tw-ext-map-backdrop,
-#tw-ext-map-backdrop * {
-  box-sizing: border-box;
-  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  margin: 10px 0 4px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--dao-border);
+  background: var(--dao-bg);
+  color: var(--dao-text);
+  font-size: 14px;
+  line-height: 1.5;
+  touch-action: pan-y;
   -webkit-tap-highlight-color: transparent;
 }
 
-#tw-ext-map-fab,
-#tw-ext-map-fab:popover-open {
-  position: fixed !important;
-  inset: auto;
-  margin: 0 !important;
-  z-index: 2147483640 !important;
-  pointer-events: auto !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  width: 38px !important;
-  height: 38px !important;
-  min-width: 38px !important;
-  min-height: 38px !important;
-  padding: 0 !important;
-  border-radius: 50% !important;
-  border: 1px solid rgba(125, 211, 252, 0.5) !important;
-  background: rgba(15, 23, 36, 0.42) !important;
-  backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
-  color: rgba(186, 230, 253, 0.94) !important;
-  box-shadow: 0 3px 12px rgba(8, 15, 28, 0.28), inset 0 0 8px rgba(56, 189, 248, 0.16) !important;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
-  line-height: 1 !important;
-  overflow: visible !important;
-  opacity: 0.72;
-  transition: left 0.18s ease, opacity 0.16s ease, transform 0.14s ease, border-color 0.16s ease;
+.dao-panel[data-theme="light"] {
+  --dao-bg: #f7f7f5;
+  --dao-surface: #ffffff;
+  --dao-surface-hover: #eef2f8;
+  --dao-surface-active: #e2eaf7;
+  --dao-border: #e1e4ea;
+  --dao-text: #1f242b;
+  --dao-muted: #656e7a;
+  --dao-accent: #4b6cb7;
+  --dao-pill-bg: rgba(31, 36, 43, 0.06);
+  --dao-input-bg: #ffffff;
 }
 
-#tw-ext-map-fab[hidden] {
-  display: none !important;
+.dao-panel * {
+  box-sizing: border-box;
 }
 
-#tw-ext-map-fab.is-dragging {
-  transition: none;
-  cursor: grabbing;
-  opacity: 0.98;
-}
-
-#tw-ext-map-fab.is-kb-hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-#tw-ext-map-fab:hover {
-  opacity: 0.98;
-  background: rgba(15, 23, 36, 0.68) !important;
-  border-color: rgba(125, 211, 252, 0.85) !important;
-}
-
-#tw-ext-map-fab-icon {
-  display: block;
-  width: 20px;
-  height: 20px;
-  filter: drop-shadow(0 0 3px rgba(56, 189, 248, 0.42));
-  pointer-events: none;
-}
-
-/* 地图主抽屉原生 <dialog>（进入浏览器 Top Layer，强制盖过所有 SillyTavern 抽屉与皮肤） */
-dialog#tw-ext-map-backdrop {
-  position: fixed !important;
-  inset: 0 !important;
-  margin: 0 !important;
-  padding: 12px !important;
-  border: none !important;
-  background: transparent !important;
-  width: 100vw !important;
-  height: 100dvh !important;
-  max-width: none !important;
-  max-height: none !important;
-  overflow: hidden !important;
-  z-index: 2147483645 !important;
-  pointer-events: auto !important;
-  overscroll-behavior: contain;
-}
-
-dialog#tw-ext-map-backdrop[open] {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-dialog#tw-ext-map-backdrop::backdrop {
-  background: rgba(20, 22, 26, 0.62) !important;
-}
-
-dialog#tw-ext-map-backdrop:not([open]),
-dialog#tw-ext-map-backdrop[hidden] {
-  display: none !important;
-  pointer-events: none !important;
-}
-
-#tw-ext-map-modal {
-  width: min(1000px, 96vw);
-  height: min(780px, 92dvh);
-  max-height: 92dvh;
-  background: #FAF7F0;
-  color: #22262C;
-  border: 1px solid #B5A58D;
-  border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.34);
+.dao-header {
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.tw-ext-map-head {
-  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  background: #F2ECE0;
-  border-bottom: 1px solid #D4C8B4;
-  flex-shrink: 0;
 }
 
-.tw-ext-map-head-row {
-  display: flex;
+.dao-title-group {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-}
-
-.tw-ext-map-title {
-  font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
-  font-size: 15.5px;
-  font-weight: 700;
-  color: #22262C;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 6px;
   min-width: 0;
 }
 
-.tw-ext-map-tabs {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.tw-ext-map-btn {
-  min-height: 34px;
-  padding: 5px 11px;
-  border-radius: 7px;
-  border: 1px solid #B5A58D;
-  background: #FFFFFF;
-  color: #22262C;
-  font-size: 12.5px;
+.dao-title {
+  font-size: 13.5px;
   font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
+  letter-spacing: 0.02em;
+  color: var(--dao-text);
 }
 
-.tw-ext-map-btn:hover {
-  background: #F2ECE0;
+.dao-count {
+  font-size: 11px;
+  color: var(--dao-muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--dao-pill-bg);
 }
 
-.tw-ext-map-btn[aria-selected="true"] {
-  background: #F7E5E0;
-  border-color: #C84B31;
-  color: #8F2B16;
-}
-
-.tw-ext-map-btn-primary {
-  background: #C84B31;
-  border-color: #C84B31;
-  color: #FFFFFF;
-}
-
-.tw-ext-map-btn-primary:hover {
-  background: #AE3B23;
-}
-
-.tw-ext-map-btn-teal {
-  background: #2F6680;
-  border-color: #2F6680;
-  color: #FFFFFF;
-}
-
-.tw-ext-map-btn-teal:hover {
-  background: #245268;
-}
-
-.tw-ext-map-btn-cancel-edit {
-  background: #FFF4E2;
-  border-color: #D48A3B;
-  color: #8F4A0E;
-  font-weight: 700;
-}
-
-.tw-ext-map-btn-cancel-edit:hover {
-  background: #FCE6C4;
-}
-
-.tw-ext-map-btn-cancel-edit[hidden] {
-  display: none !important;
-}
-
-.tw-ext-map-subbar {
-  display: flex;
+.dao-controls {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 14px;
-  background: #FAF7F0;
-  border-bottom: 1px solid #D4C8B4;
-  font-size: 12px;
-  flex-shrink: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
-.tw-ext-map-subbar::-webkit-scrollbar {
+.dao-pill {
+  appearance: none;
+  border: 1px solid var(--dao-border);
+  background: var(--dao-pill-bg);
+  color: var(--dao-muted);
+  border-radius: 8px;
+  padding: 4px 8px;
+  min-height: 30px;
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.dao-pill:hover,
+.dao-pill:focus-visible,
+.dao-pill.is-active {
+  color: var(--dao-text);
+  border-color: var(--dao-accent);
+  background: var(--dao-surface-hover);
+  outline: none;
+}
+
+.dao-status {
+  margin-top: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dao-text);
+  background: var(--dao-pill-bg);
+}
+
+.dao-status[data-error="1"] {
+  color: #e05a56;
+  background: rgba(217, 83, 79, 0.14);
+}
+
+.dao-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin-top: 10px;
+}
+
+.dao-panel.is-collapsed .dao-body {
   display: none;
 }
 
-.tw-ext-map-subbar-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.tw-ext-map-fog-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-  white-space: nowrap;
-  color: #22262C;
-}
-
-.tw-ext-map-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
-  gap: 0;
-  min-height: 0;
-  flex: 1;
-  overflow: hidden;
-}
-
-.tw-ext-map-canvas-wrap {
-  position: relative;
-  background: #E7E1D4;
+.dao-q-section,
+.dao-draft-section {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  min-height: 240px;
-  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.tw-ext-map-svg-host {
-  width: 100%;
-  height: 100%;
+.dao-q-title-row {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.tw-ext-map-svg-host.is-panning {
-  cursor: grabbing;
-}
-
-.tw-ext-map-svg-host svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
-/* 弹窗内部专属顶部状态 Toast（在 <dialog> Top Layer 内部渲染，绝不被遮挡） */
-.tw-ext-map-toast {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translate(-50%, -10px);
-  z-index: 30;
-  max-width: min(92%, 440px);
-  padding: 7px 14px;
-  border-radius: 999px;
-  font-size: 12px;
+.dao-q-title {
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.4;
-  text-align: center;
-  box-shadow: 0 4px 16px rgba(18, 24, 34, 0.24);
-  pointer-events: none;
+  color: var(--dao-muted);
+  letter-spacing: 0.01em;
+}
+
+.dao-q-note {
+  font-size: 11px;
+  color: var(--dao-muted);
+  opacity: 0.8;
+}
+
+.dao-q-sel-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dao-accent);
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dao-accent) 16%, transparent);
+}
+
+.dao-pill-refresh {
+  color: var(--dao-text);
+  border-color: color-mix(in srgb, var(--dao-accent) 55%, var(--dao-border));
+}
+
+.dao-panel--rescue {
+  padding: 9px 12px;
+}
+
+.dao-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+
+@media (min-width: 720px) {
+  .dao-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.dao-option {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid var(--dao-border);
+  border-radius: 10px;
+  background: var(--dao-surface);
+  color: var(--dao-text);
+  text-align: left;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.46;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  touch-action: pan-y;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 90ms ease;
+}
+
+.dao-option:hover,
+.dao-option:focus-visible {
+  background: var(--dao-surface-hover);
+  border-color: var(--dao-accent);
+  outline: none;
+}
+
+.dao-option.is-selected {
+  background: var(--dao-surface-active);
+  border-color: var(--dao-accent);
+  box-shadow: inset 0 0 0 1px var(--dao-accent);
+}
+
+.dao-option:active {
+  transform: scale(0.99);
+}
+
+.dao-option.is-pending {
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.dao-option-index {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  margin-top: 1px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dao-accent);
+  background: var(--dao-pill-bg);
+}
+
+.dao-option-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-.tw-ext-map-toast.is-visible {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translate(-50%, 0);
+/* Compact 2-column fixed cards for Q2 & Q3 (mobile-friendly) */
+.dao-compact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.tw-ext-map-toast.is-info {
-  background: rgba(31, 76, 97, 0.94);
-  color: #F4F9FB;
-  border: 1px solid rgba(125, 211, 252, 0.45);
-}
-
-.tw-ext-map-toast.is-success {
-  background: rgba(36, 98, 59, 0.94);
-  color: #F2FBF5;
-  border: 1px solid rgba(134, 239, 172, 0.45);
-}
-
-.tw-ext-map-toast.is-warning {
-  background: rgba(154, 92, 22, 0.95);
-  color: #FFF9EE;
-  border: 1px solid rgba(253, 224, 71, 0.45);
-}
-
-.tw-ext-map-toast.is-error {
-  background: rgba(168, 42, 32, 0.96);
-  color: #FFF5F5;
-  border: 1px solid rgba(252, 165, 165, 0.5);
-}
-
-/* 场景平面右下角「重绘场景」悬浮胶囊按钮 */
-.tw-ext-map-redraw-float {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 25;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1.4px solid #C84B31;
-  background: rgba(250, 246, 238, 0.94);
-  color: #9E341E;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 3px 10px rgba(30, 35, 42, 0.18);
-  transition: transform 0.14s ease, background 0.14s ease;
-}
-
-.tw-ext-map-redraw-float:hover {
-  background: #FFFDF9;
-  transform: translateY(-1px);
-}
-
-.tw-ext-map-redraw-float[hidden] {
-  display: none !important;
-}
-
-/* 编辑模式画布高亮与提示条 */
-.tw-ext-map-canvas-wrap.is-editing {
-  box-shadow: inset 0 0 0 2.5px rgba(200, 75, 49, 0.72);
-}
-
-.tw-ext-map-edit-banner {
-  position: absolute;
-  left: 10px;
-  bottom: 12px;
-  z-index: 24;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgba(168, 46, 30, 0.92);
-  color: #FFF8F4;
-  font-size: 11.5px;
-  font-weight: 700;
-  pointer-events: none;
-  box-shadow: 0 2px 8px rgba(30, 20, 18, 0.22);
-}
-
-.tw-ext-map-edit-banner[hidden] {
-  display: none !important;
-}
-
-/* 查找与编辑模式卡片、胶囊与搜索结果列表 */
-.tw-ext-map-card-accent {
-  border-color: #6B9BB0;
-  background: #F7FBFD;
-}
-
-.tw-ext-map-card-edit {
-  border-color: #D48A75;
-  background: #FFF9F6;
-}
-
-.tw-ext-map-chip {
-  display: inline-flex;
+.dao-compact-card {
+  appearance: none;
+  display: flex;
   align-items: center;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid #C5B9A5;
-  background: #FAF6EE;
-  color: #36322C;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  line-height: 1.3;
-}
-
-.tw-ext-map-chip.is-me {
-  border-color: #C84B31;
-  background: #FDF1EE;
-  color: #9E341E;
-}
-
-.tw-ext-map-chip.is-enemy {
-  border-color: #8B2E5A;
-  background: #FBF0F5;
-  color: #7A234C;
-}
-
-.tw-ext-map-btn-danger {
-  background: #B83628 !important;
-  border-color: #8C2318 !important;
-  color: #FFFFFF !important;
-}
-
-.tw-ext-map-search-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 6px;
-  max-height: 210px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.tw-ext-map-search-item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  gap: 7px;
   width: 100%;
-  padding: 6px 9px;
-  border-radius: 7px;
-  border: 1px solid #DCD2C1;
-  background: #FFFDF9;
+  min-height: 40px;
+  padding: 7px 9px;
+  border: 1px solid var(--dao-border);
+  border-radius: 9px;
+  background: var(--dao-surface);
+  color: var(--dao-text);
   text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.32;
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 90ms ease;
+}
+
+.dao-compact-card--full {
+  grid-column: 1 / -1;
+}
+
+.dao-compact-card:hover,
+.dao-compact-card:focus-visible {
+  background: var(--dao-surface-hover);
+  border-color: var(--dao-accent);
+  outline: none;
+}
+
+.dao-compact-card.is-selected {
+  background: var(--dao-surface-active);
+  border-color: var(--dao-accent);
+  box-shadow: inset 0 0 0 1px var(--dao-accent);
+}
+
+.dao-compact-card:active {
+  transform: scale(0.99);
+}
+
+.dao-compact-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.dao-compact-desc {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border-left: 2px solid var(--dao-accent);
+  background: var(--dao-pill-bg);
+  color: var(--dao-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dao-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dao-chip {
+  appearance: none;
+  border: 1px solid var(--dao-border);
+  background: var(--dao-surface);
+  color: var(--dao-text);
+  border-radius: 9px;
+  padding: 7px 11px;
+  min-height: 36px;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.dao-chip:hover,
+.dao-chip:focus-visible {
+  background: var(--dao-surface-hover);
+  border-color: var(--dao-accent);
+  outline: none;
+}
+
+.dao-chip.is-selected {
+  background: var(--dao-surface-active);
+  border-color: var(--dao-accent);
+  box-shadow: inset 0 0 0 1px var(--dao-accent);
+  font-weight: 600;
+}
+
+.dao-chip-hint {
+  font-size: 12px;
+  color: var(--dao-muted);
+  padding: 2px 2px 0;
+}
+
+.dao-input,
+.dao-textarea {
+  width: 100%;
+  border: 1px solid var(--dao-border, rgba(160, 160, 175, 0.3));
+  border-radius: 9px;
+  background: var(--dao-input-bg, var(--SmartThemeBlurTintColor, rgba(0, 0, 0, 0.2)));
+  color: var(--dao-text, var(--SmartThemeBodyColor, inherit));
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.dao-input:focus,
+.dao-textarea:focus {
+  border-color: var(--dao-accent, var(--SmartThemeEmColor, #8ea8db));
+  outline: none;
+}
+
+.dao-q-custom {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.dao-draft-box {
+  min-height: 88px;
+}
+
+.dao-cot-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dao-cot-toggle {
+  align-self: flex-start;
+  appearance: none;
+  border: 1px dashed var(--dao-border);
+  background: var(--dao-pill-bg);
+  color: var(--dao-muted);
+  border-radius: 7px;
+  padding: 4px 10px;
+  min-height: 28px;
+  font: inherit;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
-.tw-ext-map-search-item:hover {
-  border-color: #2F6680;
-  background: #F1F8FB;
+.dao-cot-toggle:hover,
+.dao-cot-toggle:focus-visible {
+  color: var(--dao-text);
+  border-color: var(--dao-accent);
+  outline: none;
 }
 
-.tw-ext-map-search-name {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #22262C;
-}
-
-.tw-ext-map-search-meta {
-  font-size: 11px;
-  color: #746A5B;
-}
-
-.tw-ext-map-side {
-  border-left: 1px solid #D4C8B4;
-  background: #FFFDF9;
-  padding: 12px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.tw-ext-map-mobile-bar {
-  display: none;
-}
-
-.tw-ext-map-card {
-  border: 1px solid #DDD3C2;
-  border-radius: 8px;
-  padding: 10px;
-  background: #FAF7F0;
-}
-
-.tw-ext-map-card h3 {
-  margin: 0 0 6px 0;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #22262C;
-}
-
-.tw-ext-map-card p {
+.dao-cot-box {
   margin: 0;
-  font-size: 12.5px;
-  color: #554E43;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-radius: 8px;
+  border: 1px solid var(--dao-border);
+  background: color-mix(in srgb, var(--dao-bg) 88%, black 8%);
+  color: var(--dao-muted);
+  font-family: inherit;
+  font-size: 12px;
   line-height: 1.5;
 }
 
-.tw-ext-map-exits {
+.dao-panel[data-theme="light"] .dao-cot-box {
+  background: #f0f2f6;
+}
+
+.dao-draft-actions,
+.dao-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.dao-btn {
+  appearance: none;
+  border: 1px solid var(--dao-border, rgba(160, 160, 175, 0.35));
+  background: var(--dao-surface, rgba(255, 255, 255, 0.06));
+  color: var(--dao-text, inherit);
+  border-radius: 9px;
+  padding: 8px 13px;
+  min-height: 38px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.dao-btn:hover,
+.dao-btn:focus-visible {
+  border-color: var(--dao-accent, #8ea8db);
+  background: var(--dao-surface-hover, rgba(142, 168, 219, 0.16));
+  outline: none;
+}
+
+.dao-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dao-btn-accent {
+  border-color: var(--dao-accent, #8ea8db);
+  color: var(--dao-text, inherit);
+  background: color-mix(in srgb, var(--dao-accent, #8ea8db) 16%, transparent);
+}
+
+.dao-btn-primary {
+  margin-left: auto;
+  border-color: var(--dao-accent, #4b6cb7);
+  background: var(--dao-accent, #4b6cb7);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.dao-btn-primary:hover,
+.dao-btn-primary:focus-visible {
+  filter: brightness(1.07);
+  background: var(--dao-accent, #4b6cb7);
+}
+
+/* Inline & Settings Q1/Q2/Q3 Rule Editor */
+.dao-rule-drawer {
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--dao-border);
+  background: color-mix(in srgb, var(--dao-bg) 88%, black 8%);
+}
+
+.dao-panel[data-theme="light"] .dao-rule-drawer {
+  background: #f0f2f6;
+}
+
+.dao-rule-editor {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 9px;
 }
 
-.tw-ext-map-exit-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: #FFFFFF;
-  border: 1px solid #D4C8B4;
+.dao-editor-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.dao-editor-tab {
+  appearance: none;
+  border: 1px solid var(--dao-border, rgba(160, 160, 175, 0.3));
+  background: var(--dao-pill-bg, rgba(255, 255, 255, 0.05));
+  color: var(--dao-muted, inherit);
+  border-radius: 8px;
+  padding: 6px 6px;
+  min-height: 34px;
+  font: inherit;
   font-size: 12px;
+  cursor: pointer;
 }
 
-.tw-ext-map-form-row {
+.dao-editor-tab.is-active {
+  color: var(--dao-text, inherit);
+  border-color: var(--dao-accent, #8ea8db);
+  background: var(--dao-surface-active, rgba(142, 168, 219, 0.2));
+  font-weight: 600;
+}
+
+.dao-editor-hint {
+  font-size: 12px;
+  color: var(--dao-muted, inherit);
+  opacity: 0.85;
+  line-height: 1.4;
+}
+
+.dao-editor-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dao-field-row {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 6px;
 }
 
-.tw-ext-map-form-row label {
+.dao-field-row label {
   font-size: 12px;
-  color: #554E43;
-  font-weight: 600;
+  opacity: 0.85;
 }
 
-.tw-ext-map-input,
-.tw-ext-map-data-box {
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid #B5A58D;
-  border-radius: 6px;
-  background: #FFFFFF;
-  color: #22262C;
-  font-size: 12px;
+.dao-slot-edit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--dao-border, rgba(160, 160, 175, 0.26));
+  background: var(--dao-surface, rgba(255, 255, 255, 0.04));
 }
 
-.tw-ext-map-data-box {
-  min-height: 105px;
-  font-family: Consolas, monospace;
-  font-size: 11.5px;
-}
-
-.tw-ext-map-foot {
+.dao-slot-edit-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 14px;
-  background: #F2ECE0;
-  border-top: 1px solid #D4C8B4;
-  font-size: 12px;
-  color: #5C5549;
-  flex-shrink: 0;
+  gap: 7px;
 }
 
-.tw-ext-map-badge {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 999px;
+.dao-slot-badge {
+  flex: 0 0 auto;
   font-size: 11px;
   font-weight: 600;
-  background: #E6F0F5;
-  color: #1F4C61;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--dao-pill-bg, rgba(142, 168, 219, 0.16));
+  color: var(--dao-accent, #8ea8db);
+}
+
+.dao-input-sm {
+  padding: 5px 8px;
+  font-size: 12.5px;
+}
+
+.dao-textarea-sm {
+  padding: 6px 8px;
+  font-size: 12.5px;
+  min-height: 52px;
+}
+
+/* Settings drawer inside SillyTavern Extensions tab */
+.dao-settings .inline-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 4px 12px;
+}
+
+.dao-section-heading {
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.95;
+}
+
+.dao-setting-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dao-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dao-setting-row label {
+  font-size: 12.5px;
+  opacity: 0.9;
+}
+
+.dao-custom-api-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--SmartThemeBorderColor, rgba(160, 160, 175, 0.25));
+}
+
+.dao-model-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dao-model-input-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dao-fetch-models-btn {
+  flex: 0 0 auto;
   white-space: nowrap;
-  flex-shrink: 0;
-  max-width: 148px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.tw-ext-map-badge.is-off {
-  background: #EFEAE0;
-  color: #6B6255;
+.dao-model-picker-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
 }
 
-/* 移动端竖屏全屏抽屉适配 */
-@media (max-width: 720px) {
-  #tw-ext-map-fab,
-  #tw-ext-map-fab:popover-open {
-    width: 36px !important;
-    height: 36px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
-  }
-
-  #tw-ext-map-fab-icon {
-    width: 19px;
-    height: 19px;
-  }
-
-  dialog#tw-ext-map-backdrop {
-    padding: 0 !important;
-    align-items: stretch !important;
-  }
-
-  #tw-ext-map-modal {
-    width: 100% !important;
-    max-width: none !important;
-    height: 100% !important;
-    max-height: none !important;
-    border-radius: 0 !important;
-    border: none !important;
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
-  .tw-ext-map-head {
-    padding: 8px 10px;
-    gap: 6px;
-  }
-
-  .tw-ext-map-title {
-    font-size: 14.5px;
-  }
-
-  .tw-ext-map-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    width: 100%;
-    gap: 4px;
-  }
-
-  .tw-ext-map-tabs .tw-ext-map-btn {
-    padding: 4px 2px;
-    font-size: 11.5px;
-    min-height: 34px;
-  }
-
-  .tw-ext-map-btn {
-    min-height: 36px;
-    padding: 4px 9px;
-    font-size: 12.5px;
-  }
-
-  .tw-ext-map-subbar {
-    padding: 6px 8px;
-    gap: 4px;
-    width: 100%;
-    max-width: 100%;
-  }
-
-  .tw-ext-map-subbar-group {
-    gap: 4px;
-  }
-
-  .tw-ext-map-subbar .tw-ext-map-btn {
-    min-height: 32px;
-    padding: 3px 6px;
-    font-size: 11px;
-  }
-
-  .tw-ext-map-body {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .tw-ext-map-canvas-wrap {
-    flex: 1 1 auto;
-    min-height: 220px;
-  }
-
-  .tw-ext-map-side {
-    border-left: none;
-    border-top: 1px solid #CBBCA6;
-    padding: 8px 10px;
-    flex: 0 0 auto;
-    max-height: 52px;
-    overflow: hidden;
-    transition: max-height 0.2s ease;
-  }
-
-  .tw-ext-map-side:not(.is-expanded) .tw-ext-map-card {
-    display: none;
-  }
-
-  .tw-ext-map-side:not(.is-expanded) .tw-ext-map-mobile-bar {
-    padding-bottom: 0;
-    border-bottom: none;
-    margin-bottom: 0;
-  }
-
-  .tw-ext-map-side.is-expanded {
-    max-height: 60dvh;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 24px;
-  }
-
-  .tw-ext-map-mobile-bar {
-    position: sticky;
-    top: -8px;
-    z-index: 4;
-    background: #FFFDF9;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 0 6px;
-    border-bottom: 1px dashed #DDD3C2;
-    margin-bottom: 6px;
-  }
-
-  .tw-ext-map-foot {
-    display: none;
-  }
+.dao-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  cursor: pointer;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #tw-ext-map-fab,
-  .tw-ext-map-side {
-    transition: none !important;
-  }
+.dao-checkbox-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
+
+.dao-setting-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
 }
